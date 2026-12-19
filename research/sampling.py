@@ -178,6 +178,11 @@ def _prepare(
 
 def _time_bars(x: pd.DataFrame, frequency: str) -> pd.Series:
     """Right-closed intervals (start, end], use only nonempty bars."""
+    step = _frequency_step(frequency)
+    # Use fixed-hour aliases for multi-day periods; the epoch origin must
+    # not shift with the start of the training or evaluation slice.
+    if step.value >= DAY_NS:
+        frequency = f"{step.value // 3_600_000_000_000}h"
     return x["close"].resample(
         frequency, origin="epoch", label="right", closed="right"
     ).last().dropna()
@@ -318,14 +323,14 @@ def pareto_rank(metrics: pd.DataFrame) -> pd.DataFrame:
 
 
 def _frequency_step(frequency: str) -> pd.Timedelta:
-    """We need reference bars to partition a UTC day exactly."""
+    """Reference bars divide a UTC day or span complete UTC days."""
     try:
         offset = pd.tseries.frequencies.to_offset(frequency)
         step = pd.Timedelta(offset.nanos, unit="ns")
     except (ValueError, TypeError, AttributeError) as exc:
         raise ValueError("frequency must be fixed, e.g. '5min', '4h', '1d'.") from exc
-    if step.value <= 0 or DAY_NS % step.value != 0:
-        raise ValueError("Reference frequency must evenly divide a 24-hour UTC day.")
+    if step.value <= 0 or (DAY_NS % step.value != 0 and step.value % DAY_NS != 0):
+        raise ValueError("Reference frequency must divide a UTC day or span whole UTC days.")
     return step
 
 
@@ -341,13 +346,18 @@ def _daily_reference_counts(
     step: pd.Timedelta,
 ) -> np.ndarray:
     """Count distinct nonempty right-closed reference bins per UTC day."""
-    # The reference step divides one UTC day; using the same right-closed
-    # convention for trades and candle closes preserves causality at midnight.
-    bins = (index.as_unit("ns").asi8 - 1) // step.value
+    # Count completed nonempty bins on their scheduled closing day.
+    # This agrees with the previous method for sub-day frequencies.
+    timestamps = index.as_unit("ns").asi8
+    bins = (timestamps - 1) // step.value
     first = np.empty(len(bins), dtype=bool)
     first[0] = True
     first[1:] = bins[1:] != bins[:-1]
-    return np.bincount(daily_ids[first], minlength=days).astype(np.float64)
+    bar_ends = (bins[first] + 1) * step.value
+    origin_day = (timestamps[0] - 1) // DAY_NS - daily_ids[0]
+    close_days = (bar_ends - 1) // DAY_NS - origin_day
+    valid = (close_days >= 0) & (close_days < days)
+    return np.bincount(close_days[valid], minlength=days).astype(np.float64)
 
 
 def _rolling_previous_sum(values: np.ndarray, days: int) -> np.ndarray:
@@ -438,6 +448,8 @@ def _rank_frequency(
     methods = ("time",) if time_only else PREFERENCE
     too_fine = source == "bars" and step.value < native_spacing
     time_bars = None if too_fine else _time_bars(evaluation, frequency)
+    if time_bars is not None:
+        time_bars = time_bars.loc[time_bars.index <= end]
     time_count = len(time_bars) if time_bars is not None else 0
     prior_count = None
     if not time_only and not too_fine and prior_activity:
