@@ -4,13 +4,16 @@ import pandas as pd
 from . import protocol as p
 
 
-def identify_plateaus(results,spec,bank):
+def identify_plateaus(results,spec,bank,*,horizons=None,alpha=None,min_plateau=None):
+    horizons=p.HORIZONS if horizons is None else horizons
+    alpha=p.ALPHA if alpha is None else alpha
+    min_plateau=p.MIN_PLATEAU if min_plateau is None else min_plateau
     rows=[]
     for r in spec.frequencies:
-        for h in p.HORIZONS:
+        for h in horizons:
             subset=results.loc[(results.representation==r)
                                & (results.return_horizon_days==h)]
-            eligibility=(subset.adjusted_p<p.ALPHA)&(subset.effect_pct>0)
+            eligibility=(subset.adjusted_p<alpha)&(subset.effect_pct>0)
             if "eligible" in subset:
                 eligibility &= subset.eligible
             passing=set(subset.loc[eligibility,"parameter"])
@@ -21,7 +24,7 @@ def identify_plateaus(results,spec,bank):
                     if cid in passing:
                         run.append(cid)
                         continue
-                    if len(run)>=p.MIN_PLATEAU:
+                    if len(run)>=min_plateau:
                         a,b=bank[run[0]]["coordinate"],bank[run[-1]]["coordinate"]
                         mid=(a+b)/2
                         chosen=min(run,key=lambda v:(abs(bank[v]["coordinate"]-mid),
@@ -36,7 +39,8 @@ def identify_plateaus(results,spec,bank):
     return rows
 
 
-def cluster(plateaus,X,bank,frequencies):
+def cluster(plateaus,X,bank,frequencies,*,correlation_threshold=None):
+    correlation_threshold=p.CORRELATION if correlation_threshold is None else correlation_threshold
     key=lambda c:(frequencies.index(c[0]),bank[c[1]]["sweep_index"],bank[c[1]]["index"])
     candidates=sorted({(x["representation"],x["candidate_id"]) for x in plateaus},key=key)
     if not candidates:
@@ -54,7 +58,7 @@ def cluster(plateaus,X,bank,frequencies):
         for i in range(len(groups)):
             for j in range(i+1,len(groups)):
                 value=float(abs_corr[np.ix_(groups[i],groups[j])].min())
-                if value<p.CORRELATION:
+                if value<correlation_threshold:
                     continue
                 rank=(-value,groups[i],groups[j])
                 if best is None or rank<best[0]:

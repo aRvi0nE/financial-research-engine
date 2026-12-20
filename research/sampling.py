@@ -223,7 +223,7 @@ def _complete_edges(start, end, frequency: str) -> pd.DatetimeIndex:
     return edges[edges >= start]
 
 
-def _diagnostics(bars: pd.Series, start, end) -> dict[str, float]:
+def _diagnostics(bars: pd.Series, start, end, *, week_edges=None, month_edges=None) -> dict[str, float]:
     """Compute agreed metrics. Raise if mathematically undefined."""
     values = bars.to_numpy(dtype=np.float64)
     if len(values) < 13:
@@ -234,7 +234,8 @@ def _diagnostics(bars: pd.Series, start, end) -> dict[str, float]:
     return_idx = bars.index[1:]
 
     # Include weeks with no bars; use full UTC (Monday, Monday] weeks.
-    week_edges = _complete_edges(start, end, "W-MON")
+    if week_edges is None:
+        week_edges = _complete_edges(start, end, "W-MON")
     if len(week_edges) < 3:
         raise ValueError("At least two complete evaluation weeks are required.")
     positions = bars.index.searchsorted(week_edges, side="right")
@@ -254,7 +255,8 @@ def _diagnostics(bars: pd.Series, start, end) -> dict[str, float]:
         correlations.append(min(1.0, abs(float(np.dot(a, b) / denominator))))
 
     # Full UTC calendar months (start, end], by return-ending timestamp.
-    month_edges = _complete_edges(start, end, "MS")
+    if month_edges is None:
+        month_edges = _complete_edges(start, end, "MS")
     if len(month_edges) < 3:
         raise ValueError("At least two complete evaluation months are required.")
     bounds = return_idx.searchsorted(month_edges, side="right")
@@ -439,6 +441,7 @@ def _rank_frequency(
     adaptive_days: int,
     days: int,
     return_bars: bool = False,
+    *, history=None, history_start=None, time_builder=None,
 ) -> tuple[pd.DataFrame, Optional[pd.Series]]:
     # 1 minute is time-only in the agreed grid, even with raw trades.
     # A source candle cannot be subdivided into smaller activity bars.
@@ -447,13 +450,32 @@ def _rank_frequency(
     )
     methods = ("time",) if time_only else PREFERENCE
     too_fine = source == "bars" and step.value < native_spacing
-    time_bars = None if too_fine else _time_bars(evaluation, frequency)
+    full_time = None
+    if not too_fine and time_builder is not None:
+        full_time = time_builder(history, frequency)
+        if (not isinstance(full_time, pd.Series)
+            or not isinstance(full_time.index, pd.DatetimeIndex)
+            or full_time.index.tz is None or full_time.index.has_duplicates
+            or not full_time.index.is_monotonic_increasing
+            or (full_time.index <= history_start).any()
+            or (full_time.index > end).any()
+            or (full_time.index.as_unit("ns").asi8 % step.value != 0).any()
+            or not np.isfinite(full_time.to_numpy(dtype=float)).all()
+            or (full_time <= 0).any()):
+            raise ValueError("Invalid completed time bars returned by time_builder.")
+        time_bars = full_time.loc[(full_time.index > start) & (full_time.index <= end)]
+    else:
+        time_bars = None if too_fine else _time_bars(evaluation, frequency)
     if time_bars is not None:
         time_bars = time_bars.loc[time_bars.index <= end]
     time_count = len(time_bars) if time_bars is not None else 0
     prior_count = None
     if not time_only and not too_fine and prior_activity:
-        daily_count = _daily_reference_counts(history_index, history_days, days, step)
+        if full_time is None:
+            daily_count = _daily_reference_counts(history_index, history_days, days, step)
+        else:
+            ids = _daily_ids(full_time.index, history_start)
+            daily_count = np.bincount(ids, minlength=days).astype(float)
         prior_count = _rolling_previous_sum(daily_count, adaptive_days)
 
     rows = []
@@ -537,6 +559,7 @@ def rank_sampling(
     calibration_fraction: float = 0.20,
     adaptive_days: int = 30,
     return_bars: bool = False,
+    time_builder=None,
 ) -> pd.DataFrame | tuple[pd.DataFrame, dict[str, pd.Series]]:
     """Rank sampling methods independently at each reference frequency.
 
@@ -551,6 +574,11 @@ def rank_sampling(
     not a fifth ranking metric. 'selected' is per frequency, not per dataset.
     attrs['selected_methods'] maps reference frequency -> selected method
     or None. There is deliberately no winner across frequencies.
+
+    Optional time_builder(history, frequency) returns positive completed close
+    Series on the fixed UTC grid, using only the supplied history prefix.
+    The same valid reference bars determine trailing activity thresholds.
+    The default (None) retains the original nonempty-bin behavior exactly.
 
     With return_bars=True, also return {frequency: selected close Series}
     on the evaluation interval for downstream research. That does NOT add
@@ -618,7 +646,8 @@ def rank_sampling(
         ranking, winner_bars = _rank_frequency(
             evaluation, history.index, history_days, evaluation_days, prior_activity,
             unavailable, evaluation_start, end, f, step, source, native_spacing,
-            adaptive_days, days, return_bars
+            adaptive_days, days, return_bars, history=history,
+            history_start=history_start, time_builder=time_builder
         )
         groups.append(ranking)
         winners = ranking.loc[ranking.selected, "method"]

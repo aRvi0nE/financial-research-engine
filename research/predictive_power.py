@@ -10,8 +10,14 @@ def run_test(
     n_boot=4999,
     random_state=42,
     *,
-    return_events=False
+    return_events=False,
+    right_closed_days=False,
+    alternative="greater"
 ):
+    # "greater" is the unchanged original directional hypothesis.
+    # "two-sided" covers either direction in the same joint maxT family.
+    if alternative not in ("greater", "two-sided"):
+        raise ValueError("alternative must be 'greater' or 'two-sided'.")
     rng = np.random.default_rng(random_state)
 
     price_times = pd.DatetimeIndex(
@@ -105,9 +111,8 @@ def run_test(
 
     # Aggregate by calendar day to preserve time
     # spacing, including days without CUSUM events.
-    days = (
-        events.normalize() - events[0].normalize()
-    ).days.to_numpy()
+    day_index = (events - pd.Timedelta(nanoseconds=1)).normalize() if right_closed_days else events.normalize()
+    days = (day_index - day_index[0]).days.to_numpy()
 
     n_days = int(days.max()) + 1
 
@@ -166,7 +171,11 @@ def run_test(
 
     observed = difference.ravel() / se
 
-    null_max = (boot / se).max(axis=1)
+    if alternative == "two-sided":
+        observed = np.abs(observed)
+        null_max = np.abs(boot / se).max(axis=1)
+    else:
+        null_max = (boot / se).max(axis=1)
 
     # P-values adjusted across ALL configurations
     # and prediction horizons.
@@ -206,5 +215,6 @@ def run_test(
         bootstrap_draws=n_boot,
         random_state=random_state,
         family_p=float(family_p),
+        alternative=alternative,
     )
     return (results, events) if return_events else results
