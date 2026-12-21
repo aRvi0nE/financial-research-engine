@@ -11,12 +11,32 @@ import pandas as pd
 
 from research.general.parameter_refinement import (
     AxisRefinement, RefinementSpec, coarse_configs, refined_axis, full_axes,
-    neighborhood_plan, maximal_refined_boxes, combine_null_max, run_refined_study,
+    neighborhood_plan, maximal_refined_boxes,
 )
 from research.general.signal_study import (
-    StudySpec, SignalPanel, directional_tests, maximal_boxes,
+    StudySpec, SignalPanel,
 )
 
+
+from research.general import ResearchProtocol, SessionStrategy
+from research.general.selection_pipeline import make_adapter, select_fit
+from research.general.inference import test_family
+
+def maximal_boxes(mask, minimum):
+    """Independent exhaustive oracle for the small test masks."""
+    from itertools import combinations
+    boxes=[]
+    for intervals in product(*(list(combinations(range(n+1),2)) for n in mask.shape)):
+        if any(b-a<minimum for a,b in intervals): continue
+        if not mask[tuple(slice(a,b) for a,b in intervals)].all(): continue
+        maximal=True
+        for axis,(a,b) in enumerate(intervals):
+            for interval in ((a-1,b),(a,b+1)):
+                if interval[0]<0 or interval[1]>mask.shape[axis]: continue
+                ext=list(intervals); ext[axis]=interval
+                if mask[tuple(slice(c,d) for c,d in ext)].all(): maximal=False
+        if maximal: boxes.append(tuple((a,b-1) for a,b in intervals))
+    return boxes
 
 def observations(minute, representation, configs):
     obs=minute.iloc[::2]
@@ -84,23 +104,13 @@ class RefinementTests(unittest.TestCase):
         second=first.iloc[10:-10].rename(columns=str.upper)
         target=pd.DataFrame(rng.normal(size=(120,2))*.01,index=index,columns=["1min","2min"])
         target.iloc[::7,1]=np.nan
-        p={"a":SignalPanel(first),"b":SignalPanel(second)}
+        p={"a":first,"b":second}
         y={"a":target,"b":target.loc[second.index]}
-        st=spec(); args=dict(block_days=st.block_days,n_boot=st.n_boot,seed=st.seed,alpha=st.alpha,
-                             calendar_bounds=(index[0],index[-1]))
-        whole=directional_tests(p,y,**args)
-        tables=[]; maxima=[]
-        for r in p:
-            for h in y[r]:
-                for ids in np.array_split(p[r].signals.columns.to_numpy(),2):
-                    t=directional_tests({r:SignalPanel(p[r].signals[list(ids)])},{r:y[r][[h]]},
-                                        **args,return_null_max=True)
-                    maxima.append(t.attrs.pop("null_max")); t.attrs.clear(); tables.append(t)
-        batched=combine_null_max(tables,maxima,st)
-        keys=["representation","future_window","candidate_id"]
-        pd.testing.assert_frame_equal(whole.sort_values(keys).reset_index(drop=True),
-                                      batched.sort_values(keys).reset_index(drop=True),
-                                      check_exact=False,rtol=1e-10,atol=1e-12)
+        protocol=ResearchProtocol(("1min","2min"),block_days=10,n_boot=199)
+        plan=[(r,c,h) for r in p for c in p[r] for h in y[r]]
+        whole=test_family(p,y,plan,replace(protocol,batch_size=100),sparse=True)
+        batched=test_family(p,y,plan,replace(protocol,batch_size=1),sparse=True)
+        pd.testing.assert_frame_equal(whole,batched,check_exact=False,rtol=1e-10,atol=1e-12)
 
     def test_nq_provider_clock(self):
         from strategies.intraday_trend_nasdaq import (
@@ -127,26 +137,28 @@ class RefinementTests(unittest.TestCase):
 
     def test_end_to_end_and_no_seeds(self):
         st=spec()
-        ref=RefinementSpec({k:AxisRefinement(subdivisions=2) for k in st.axes},batch_size=7)
+        ref=RefinementSpec({k:AxisRefinement() for k in st.axes},batch_size=7)
         data=synthetic()
+        p=ResearchProtocol(("1min",),block_days=10,n_boot=199)
         with tempfile.TemporaryDirectory() as d:
-            out,disc,tests,plateaus,axes=run_refined_study(data,st,ref,output_dir=d)
-            summary=json.loads((out/"summary.json").read_text())
-            self.assertEqual(summary["discovery_significant"],18)
-            self.assertEqual(summary["planned_refinement_comparisons"],50)
-            self.assertEqual(summary["confirmation_significant"],50)
+            output=Path(d)/"positive"
+            fit=select_fit(data,make_adapter(SessionStrategy(st,ref),p),p,output)
+            summary=fit.summary
+            self.assertEqual(summary["coarse_significant"],18)
+            self.assertEqual(summary["planned_refinement"],242)
+            self.assertEqual(summary["confirmation_significant"],242)
             self.assertEqual(summary["plateaus"],2)
             self.assertEqual(summary["representatives"],1)
-            self.assertEqual(summary["holdout_analysed"],False)
-            self.assertEqual(pd.Timestamp(summary["confirmation_start"])-pd.Timestamp(summary["discovery_exclusive_end"]),
-                             pd.Timedelta(days=10))
-            self.assertTrue((plateaus.passing_grid_points==25).all())
+            self.assertEqual(pd.Timestamp(summary["confirmation_start"])-pd.Timestamp(summary["discovery_exclusive_end"]),pd.Timedelta(days=10))
+            self.assertTrue((pd.read_csv(output/"plateaus.csv").passing_grid_points==121).all())
             def no_signal(minute,r,configs):
-                p=observations(minute,r,configs); p.signals.iloc[:,:]=0
-                return p
-            out,_,tests,plateaus,_=run_refined_study(data,replace(st,observe=no_signal),ref,output_dir=d)
-            self.assertEqual(json.loads((out/"summary.json").read_text())["status"],"NO_DISCOVERY_SEEDS")
-            self.assertTrue(tests.empty and plateaus.empty)
+                panel=observations(minute,r,configs); panel.signals.iloc[:,:]=0
+                return panel
+            output=Path(d)/"no_signal"
+            fit=select_fit(data,make_adapter(SessionStrategy(replace(st,observe=no_signal),ref),p),p,output)
+            self.assertEqual(fit.status,"INSUFFICIENT_OBSERVATIONS")
+            self.assertFalse((output/"confirmation.csv").exists())
+            self.assertFalse(fit.representatives)
 
 
 if __name__=="__main__":

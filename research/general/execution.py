@@ -16,7 +16,7 @@ def targets_from_scores(scores,position):
     raise ValueError("Unknown position policy.")
 
 
-def simulate(times,prices,targets,forced_cash,spec):
+def simulate(times,prices,targets,forced_cash,spec, *, liquidate_end=True):
     """Self-financing execution with a fixed exposure multiplier.
 
     Input targets are unscaled and in [-1,1] (long/cash: [0,1]).
@@ -74,7 +74,7 @@ def simulate(times,prices,targets,forced_cash,spec):
             stopped=True
             equity[i]=cash
             continue
-        force=forced[i] or i==n-1
+        force=forced[i] or (liquidate_end and i==n-1)
         desired=0.0 if force else target[i]
         diff=desired*wealth-asset
         if abs(diff)>=threshold*wealth or force:
@@ -84,7 +84,7 @@ def simulate(times,prices,targets,forced_cash,spec):
             cash=wealth-asset
         equity[i]=wealth
     benchmark=prices/prices[0]/(1+fees)
-    benchmark[-1]*=1-fees
+    if liquidate_end: benchmark[-1]*=1-fees
     return equity,benchmark,dict(
         maintenance_liquidation=liquidation is not None,
         liquidation_time=liquidation,
@@ -110,12 +110,12 @@ def daily_equity(times,equity,benchmark,first,end):
     return daily,int(missing.sum())
 
 
-def sharpe(equity):
+def sharpe(equity,annualization=365.):
     a=np.asarray(equity,dtype=float)
     previous=np.r_[1.0,a[:-1]]
     # A ruined account has no defined subsequent percentage returns.
-    if (previous<=0).any():
+    if len(a)<2 or (previous<=0).any():
         return None
     r=a/previous-1
     sd=r.std(ddof=1)
-    return float(np.sqrt(365)*r.mean()/sd) if sd>1e-12 else 0.0
+    return float(np.sqrt(annualization)*r.mean()/sd) if sd>1e-12 else 0.0

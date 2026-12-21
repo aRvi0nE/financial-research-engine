@@ -28,11 +28,15 @@ def _donchian_grid():
     return tuple(hours)
 
 
+def hours_parameter(n):
+    return f"{int(n)}h"
+
 def donchian_spec():
     hours=_donchian_grid()
     return StrategySpec(
         name="donchian_signal",forecast=_donchian,
-        sweeps=(ParameterSweep("lookback",tuple(f"{n}h" for n in hours),hours),),
+        sweeps=(ParameterSweep("lookback",tuple(f"{n}h" for n in hours),hours,
+                    coordinate_to_value=hours_parameter, refinement_scale="log", refinement_integer=True),),
         version="frozen-76-min3",
         frequencies=DONCHIAN_FREQUENCIES,
         parameter_allowed=donchian_parameter_allowed)
@@ -48,8 +52,9 @@ def moving_average_forecast(close,parameter):
     return signal
 
 
-def moving_average_spec(parameters,coordinate_hours,frequencies=ORIGINAL_FREQUENCIES):
+def moving_average_spec(parameters,coordinate_hours,frequencies=ORIGINAL_FREQUENCIES, *, coordinate_to_value=None):
     return StrategySpec(
         name="moving_average_direction",forecast=moving_average_forecast,
-        sweeps=(ParameterSweep("lookback",tuple(parameters),tuple(coordinate_hours)),),
+        sweeps=(ParameterSweep("lookback",tuple(parameters),tuple(coordinate_hours),
+                    coordinate_to_value=coordinate_to_value, refinement_scale="log", refinement_integer=True),),
         version="1",frequencies=tuple(frequencies))

@@ -105,3 +105,39 @@ def rank_market_sampling(data,*,frequencies,calibration_fraction,adaptive_days,
         clock="synthetic_observation_sequence",calibration_rows=a,complete_history_rows=b,
         complete_market_days=days)
     return (ranking,selected) if return_bars else ranking
+
+
+def continue_market_sampling(data, recorded, configurations):
+    """Continue frozen count/activity construction, no method re-ranking."""
+    d=int(recorded["observations_per_day"])
+    x,unavailable=sampling._prepare(data,"bars","timestamp",None,None,
+                                     "close","volume","quote_volume","trade_count")
+    if not x.index.equals(sequence_index(len(x),d)):
+        raise ValueError("Market continuation requires exact original clock.")
+    a=int(recorded["calibration_rows"])
+    b=len(x)
+    ids=np.arange(b,dtype=np.int64)//d
+    days=int(ids[-1])+1
+    evaluation=x.iloc[a:]
+    prior_activity={}
+    out={}
+    for f in dict.fromkeys(r for r,_ in configurations):
+        method=recorded["selected_methods"][f]
+        if method is None:
+            raise ValueError("No frozen method for "+f)
+        k=int(recorded["observations_per_bar"][f])
+        ends=np.arange(k,b+1,k,dtype=np.int64)-1
+        if method=="time":
+            out[f]=x.close.iloc[ends[ends-k+1>=a]]
+        else:
+            if method in unavailable or method not in x:
+                raise ValueError("Frozen activity is unavailable: "+method)
+            if method not in prior_activity:
+                prior_activity[method]=sampling._rolling_previous_sum(
+                    np.bincount(ids,weights=x[method].to_numpy(dtype=float),minlength=days),
+                    int(recorded["adaptive_days"]))
+            counts=sampling._rolling_previous_sum(np.bincount(ids[ends],minlength=days),
+                                                 int(recorded["adaptive_days"]))
+            thresholds=sampling._adaptive_thresholds(prior_activity[method],counts,method)
+            out[f],_=sampling.adaptive_activity_bars(evaluation,method,ids[a:],thresholds)
+    return out

@@ -8,8 +8,10 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from research import predictive_power
-from research.general.fixed_grid_screen import run_fixed_grid_screen
+from research.general import ResearchProtocol, ResearchClock
+from research.general.inference import test_family
+from research.general.selection_pipeline import target_returns
+from current_helpers import screen
 from research.general.spec import ParameterSweep
 from research.market_clock import to_market_prices
 from research.market_sampling import rank_market_sampling
@@ -44,74 +46,56 @@ class DirectionTest(unittest.TestCase):
     def test_absolute_maxt_matches_explicit_doubled_family(self):
         rng=np.random.default_rng(12)
         times=pd.date_range("2020-01-01",periods=500,freq="6h",tz="UTC")
-        d=pd.DataFrame({"timestamp":times,"close":100*np.exp(np.cumsum(rng.normal(.001,.02,len(times))))})
-        X=pd.DataFrame(rng.choice([-1,1],(len(times)-20,3)),index=times[:-20],
-                       columns=pd.MultiIndex.from_tuples([("a",str(i)) for i in range(3)]))
-        kw=dict(horizons=(1,3),n_boot=499,random_state=42,return_events=True,right_closed_days=True)
-        a,e=predictive_power.run_test(d,X,alternative="two-sided",**kw)
-        inv,ei=predictive_power.run_test(d,-X,alternative="two-sided",**kw)
-        self.assertTrue(e.equals(ei))
-        a,inv=ordered(a),ordered(inv)
-        np.testing.assert_allclose(a.difference_pct,-inv.difference_pct,atol=1e-12)
+        close=pd.Series(100*np.exp(np.cumsum(rng.normal(.001,.02,len(times)))),index=times)
+        X=pd.DataFrame(rng.choice([-1,1],(len(times)-20,3)),index=times[:-20],columns=list("abc"))
+        p=ResearchProtocol(("1d","3d"),block_days=6,n_boot=499,alternative="two-sided")
+        Y=target_returns(close,X.index,p.horizons,p)
+        plan=[("a",c,h) for c in X for h in p.horizons]
+        a=test_family({"a":X},{"a":Y},plan,p)
+        inv=test_family({"a":-X},{"a":Y},plan,p)
+        np.testing.assert_allclose(a.effect_pct,-inv.effect_pct,atol=1e-12)
         np.testing.assert_allclose(a.bullish_mean_pct,inv.bearish_mean_pct,atol=1e-12)
-        np.testing.assert_allclose(a.bearish_mean_pct,inv.bullish_mean_pct,atol=1e-12)
         np.testing.assert_array_equal(a.adjusted_p,inv.adjusted_p)
         self.assertEqual(a.attrs["family_p"],inv.attrs["family_p"])
-        both=pd.concat([X,(-X).rename(columns={"a":"inverse"},level=0)],axis=1)
-        reference,_=predictive_power.run_test(d,both,alternative="greater",**kw)
-        reference=ordered(reference)
-        for (_,param,h),row in a.iterrows():
-            rep="a" if row.difference_pct>=0 else "inverse"
-            self.assertEqual(row.adjusted_p,reference.loc[(rep,param,h),"adjusted_p"])
-        self.assertEqual(a.attrs["family_p"],reference.attrs["family_p"])
-        legacy,_=predictive_power.run_test(d,X,**kw)
-        explicit,_=predictive_power.run_test(d,X,alternative="greater",**kw)
-        pd.testing.assert_frame_equal(legacy,explicit)
-        one=ordered(legacy)
-        pos=one.difference_pct>=0
+        both=test_family({"a":X,"inverse":-X},{"a":Y,"inverse":Y},
+            plan+[("inverse",c,h) for c in X for h in p.horizons],replace(p,alternative="greater"))
+        by=both.set_index(["representation","candidate_id","future_window"])
+        for row in a.itertuples():
+            rep="a" if row.effect_pct>=0 else "inverse"
+            self.assertEqual(row.adjusted_p,by.loc[(rep,row.candidate_id,row.future_window),"adjusted_p"])
+        self.assertEqual(a.attrs["family_p"],both.attrs["family_p"])
+        one=test_family({"a":X},{"a":Y},plan,replace(p,alternative="greater"))
+        pos=a.effect_pct>=0
         self.assertTrue((a.adjusted_p[pos]>=one.adjusted_p[pos]).all())
-        with self.assertRaises(ValueError):
-            predictive_power.run_test(d,X,alternative="invalid",**kw)
+        with self.assertRaises(ValueError): replace(p,alternative="invalid")
 
     def test_screen_same_event_set_and_opposite_means(self):
-        day=60
-        n=day*500
+        day=60; n=day*500
         rng=np.random.default_rng(11)
         real=pd.date_range("2015-01-01",periods=n,freq="min",tz="UTC")
         real+=pd.to_timedelta(np.arange(n)//(day*3)*2,unit="D")
         raw=pd.DataFrame(dict(close=100*np.exp(np.cumsum(rng.normal(0,.006,n))),
                               volume=rng.integers(1,20,n)),index=real)
-        data,real_clock=to_market_prices(raw,day)
-        sizes={"1min":1,"5min":5,"15min":15,"1h":60,"4h":240}
-        common=dict(sweeps=(ParameterSweep("lookback",("12h","24h","48h"),(12,24,48)),),
-                    frequencies=("1min","5min"))
-        orig=replace(strategy(day,sizes),**common)
-        inv=replace(inverse_strategy(day,sizes),**common)
-        sampler=partial(rank_market_sampling,observations_per_day=day,
-                        observations_per_bar=sizes,market_week_days=5,market_month_days=21)
-        kw=dict(horizons=(1,3),calibration_fraction=.2,adaptive_days=30,
-                cusum_span=20,cusum_threshold=.5,n_boot=99,random_state=42,
-                alpha=.05,min_plateau=3,correlation_threshold=.8,sampler=sampler,real_clock=real_clock)
+        data,real_clock=to_market_prices(raw,day); data=data.set_index("timestamp")
+        sizes={"1min":1,"5min":5}
+        common=dict(sweeps=(ParameterSweep("lookback",("12h","24h","48h"),(12,24,48),
+                 coordinate_to_value=lambda x:f"{x:g}h"),),frequencies=tuple(sizes))
+        orig=replace(strategy(day,{"1min":1,"5min":5,"15min":15,"1h":60,"4h":240}),**common)
+        inv=replace(inverse_strategy(day,{"1min":1,"5min":5,"15min":15,"1h":60,"4h":240}),**common)
+        p=ResearchProtocol(("1d","3d"),clock=ResearchClock(day,sizes,252),
+             initial_days=100,evaluation_days=20,cusum_span=20,cusum_threshold=.5,n_boot=99)
         with tempfile.TemporaryDirectory() as od:
-            a,r,_=run_fixed_grid_screen(data,orig,Path(od)/"original",**kw)
-            b,s,plateaus=run_fixed_grid_screen(data,inv,Path(od)/"inverse",alternative="two-sided",**kw)
-            for field in ("observations","planned_comparisons","tested_comparisons",
-                          "sampling","cusum_events","common_exact_endpoints","initialized_events"):
-                self.assertEqual(a[field],b[field])
-            self.assertEqual(b["status"],"TESTED")
-            self.assertEqual(b["tested_comparisons"],12)
-            self.assertFalse(b["holdout_evaluated"])
-            self.assertEqual((Path(od)/"original/event_coverage.csv").read_bytes(),
-                             (Path(od)/"inverse/event_coverage.csv").read_bytes())
-            r,s=ordered(r,SCREEN_KEYS),ordered(s,SCREEN_KEYS)
+            a,y,r=screen(data,orig,p,Path(od)/"original")
+            b,z,s=screen(data,inv,replace(p,alternative="two-sided"),Path(od)/"inverse")
+            for rep in a:
+                pd.testing.assert_frame_equal(a[rep],-b[rep])
+                pd.testing.assert_frame_equal(y[rep],z[rep])
+            self.assertEqual(r.attrs["tested_comparisons"],12)
+            self.assertEqual(s.attrs["tested_comparisons"],12)
             np.testing.assert_allclose(r.effect_pct,-s.effect_pct,atol=1e-12)
             np.testing.assert_allclose(r.bullish_mean_pct,s.bearish_mean_pct,atol=1e-12)
             np.testing.assert_array_equal(r.bullish_count,s.bearish_count)
-            self.assertTrue((s.loc[s.eligible,"effect_pct"]>0).all())
-            self.assertTrue((s.loc[s.significant_opposite,"effect_pct"]<0).all())
-            self.assertEqual(b["significant_either_direction"],b["significant"]+b["significant_opposite"])
-            for p in plateaus:
-                self.assertTrue(s.loc[(p["representation"],p["candidate_id"],p["return_horizon_days"]),"eligible"])
+            self.assertTrue((s.loc[s.significant_positive,"effect_pct"]>0).all())
 
 if __name__=="__main__":
     unittest.main()

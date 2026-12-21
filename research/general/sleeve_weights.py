@@ -12,7 +12,7 @@ from .weighting import _grid, WINDOW_DAYS
 from .weight_validation import pbo_from_stats, PBO_BLOCKS, TIE_TOL, compare_sharpes
 
 
-def fit_weights(returns,out):
+def fit_weights(returns,out, *, annualization=365.):
     out=Path(out); out.mkdir(parents=True,exist_ok=True)
     n=returns.shape[1]; nd=len(returns)
     equal=np.full(n,1./n) if n else np.empty(0)
@@ -49,7 +49,7 @@ def fit_weights(returns,out):
     # Sleeve-level liquidations are recorded in trade ledgers; these columns
     # refer to whole portfolios, which are unlevered daily allocations.
     stats[:,-1]=ruined.any(axis=0)
-    pbo=pbo_from_stats(stats,nd,out)
+    pbo=pbo_from_stats(stats,nd,out,annualization=annualization)
     # Same rolling windows as the prior research weighting process.
     rows=[]; winners=[]
     for a in range(nd-WINDOW_DAYS+1):
@@ -57,7 +57,7 @@ def fit_weights(returns,out):
         total=prefix[b]-prefix[a]
         sq=squares[b]-squares[a]
         v=np.maximum((sq-total*total/WINDOW_DAYS)/(WINDOW_DAYS-1),0.)
-        scores=np.divide(np.sqrt(365.)*total/WINDOW_DAYS,np.sqrt(v),
+        scores=np.divide(np.sqrt(annualization)*total/WINDOW_DAYS,np.sqrt(v),
                          out=np.zeros_like(total),where=v>1e-24)
         if not (v>1e-24).any():
             continue

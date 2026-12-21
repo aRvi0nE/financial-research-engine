@@ -5,11 +5,17 @@ import unittest
 from pathlib import Path
 import numpy as np
 import pandas as pd
-from research import sampling, predictive_power
+from research import sampling
 from research.general.spec import StrategySpec, ParameterSweep
-from research.general.fixed_grid_screen import run_fixed_grid_screen
+from research.general import ResearchProtocol
+from research.general.pipeline import load_development
+from current_helpers import screen
 from strategies.donchian import _donchian
-from run_nasdaq_donchian import strategy, completed_closes, read_development
+from strategies.donchian_nasdaq import strategy
+from research.futures_candles import quote_covered_time_bars
+
+def completed_closes(x,freq,quotes):
+    return x.close if freq=="1min" else quote_covered_time_bars(x,freq,quotes=quotes).close.dropna()
 
 
 def synthetic():
@@ -74,29 +80,25 @@ class StudyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as dir:
             file=Path(dir)/"input.csv"
             pd.DataFrame(dict(timestamp=t,close=[1,2,3,float("nan"),-3],volume=1)).to_csv(file,index=False)
-            x=read_development(file,t[3])
+            x,_=load_development(file,t[3])
             self.assertEqual(x.close.tolist(),[1,2,3])
             self.assertTrue((x.index<t[3]).all())
 
     def test_generic_screen_and_exact_labels(self):
-        d=synthetic()
-        grid=("12h","24h","48h")
+        d=synthetic().set_index("timestamp")
         spec=StrategySpec("test",_donchian,
-            (ParameterSweep("lookback",grid,(12,24,48)),),
-            frequencies=("1h","4h"))
+            (ParameterSweep("lookback",("12h","24h","48h"),(12,24,48),
+             coordinate_to_value=lambda x:f"{x:g}h"),),frequencies=("1h","4h"))
+        p=ResearchProtocol(("1d","3d"),cusum_span=20,cusum_threshold=.5,n_boot=99)
         with tempfile.TemporaryDirectory() as dir:
-            info,result,plateaus=run_fixed_grid_screen(
-                d,spec,dir,horizons=(1,3),calibration_fraction=.2,
-                adaptive_days=30,cusum_span=20,cusum_threshold=.5,
-                n_boot=99,random_state=42,alpha=.05,min_plateau=3,
-                correlation_threshold=.8)
-            self.assertEqual(info["status"],"TESTED")
-            self.assertGreater(info["observations"],0)
-            self.assertEqual(info["tested_comparisons"],12)
-            self.assertEqual(info["block_days"],6)
-            self.assertFalse(info["holdout_evaluated"])
-            self.assertTrue((result.bullish_count+result.bearish_count==info["observations"]).all())
-            self.assertEqual(set(result.return_horizon_days),{1,3})
+            X,Y,result=screen(d,spec,p,dir)
+            self.assertEqual(result.attrs["tested_comparisons"],12)
+            self.assertEqual(p.block_days,6)
+            self.assertEqual(set(result.future_window),{"1d","3d"})
+            for r,y in Y.items():
+                self.assertGreater(len(y),0)
+                for h in y:
+                    np.testing.assert_allclose(y[h],d.close.reindex(y.index+pd.Timedelta(h)).to_numpy()/d.close.reindex(y.index).to_numpy()-1)
             self.assertTrue(result.adjusted_p.between(0,1).all())
 
 

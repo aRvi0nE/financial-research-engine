@@ -2,16 +2,12 @@
 
 ## Install and run
 
-Requires the previously installed Nasdaq intraday study, parameter refinement
-update, and the same virtual environment used to decode NinjaTrader parquet
-files. Extract this archive into the existing repository. The original
-strategy adapter is replaced only to allow an optional data-level candle
-builder; its default strict behavior is preserved. No statistical engine
-module is replaced.
+Requires the virtual environment used to decode NinjaTrader parquet files,
+including pyarrow and pandas_market_calendars.
 
 From the project directory:
 
-    python run_nasdaq_quote_supported.py
+    python audit_nasdaq_coverage.py
 
 This runs the **coverage audit only**. Default paths are
 `~/nasdaq_raw` and `~/nasdaq_continuous/NQ/NQ_1m.csv`.
@@ -28,16 +24,9 @@ Full tables for all original candle sizes and horizons are saved under
 - `eligible_by_year.csv` (New York year; complete forward targets only);
 - `summary.json` (policy, inputs and frozen boundary).
 
-After reviewing coverage, the unchanged statistical procedure can be run on
-the new data policy using:
-
-    python run_nasdaq_quote_supported.py --run-study
-
-The original runner is still available for exact comparison.
-The corrected study has a distinct result directory name.
-The original 1,500 discovery comparisons, chronological split, embargo,
-refinement rules, bootstrap settings and significance threshold are unchanged.
-No parameter is selected from the holdout.
+This diagnostic does not run directional inference. A quote-supported
+session strategy must enter the shared engine through a configured strategy
+adapter; historical one-off research commands are preserved in Git history.
 
 ## Why this correction?
 

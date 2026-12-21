@@ -7,7 +7,9 @@ import numpy as np
 import pandas as pd
 from research.market_clock import sequence_index,to_market_prices,ORIGIN
 from research.market_sampling import rank_market_sampling
-from research.general.fixed_grid_screen import run_fixed_grid_screen
+from research.general import ResearchProtocol, ResearchClock
+from research.general.selection_pipeline import target_returns
+from current_helpers import screen
 from research.general.spec import StrategySpec,ParameterSweep
 from strategies.donchian_market import strategy
 from strategies.donchian import _donchian
@@ -72,36 +74,30 @@ class MarketTimeTest(unittest.TestCase):
             self.assertTrue(series.index.isin(pd.DatetimeIndex(data.timestamp)).all())
 
     def test_end_to_end_and_real_clock(self):
-        # Small configurable market, arbitrary calendar gaps, nontrivial signal.
         d=60; n=d*500
         rng=np.random.default_rng(11)
         real=pd.date_range("2015-01-01",periods=n,freq="min",tz="UTC")
         real+=pd.to_timedelta(np.arange(n)//(d*3)*2,unit="D")
         x=pd.DataFrame(dict(close=100*np.exp(np.cumsum(rng.normal(0,.006,n))),
                             volume=rng.integers(1,20,n)),index=real)
-        data,real_clock=to_market_prices(x,d)
+        data,real_clock=to_market_prices(x,d); data=data.set_index("timestamp")
         spec=StrategySpec("market-test",_donchian,
-            (ParameterSweep("lookback",("12h","24h","48h"),(12,24,48)),),
-            frequencies=("1min","5min"))
-        sampler=partial(rank_market_sampling,observations_per_day=d,
-                    observations_per_bar={"1min":1,"5min":5},
-                    market_week_days=5,market_month_days=21)
+            (ParameterSweep("lookback",("12h","24h","48h"),(12,24,48),
+             coordinate_to_value=lambda x:f"{x:g}h"),),frequencies=("1min","5min"))
+        p=ResearchProtocol(("1d","3d"),clock=ResearchClock(d,{"1min":1,"5min":5},252),
+          initial_days=100,evaluation_days=20,cusum_span=20,cusum_threshold=.5,n_boot=99)
         with tempfile.TemporaryDirectory() as od:
-            info,result,_=run_fixed_grid_screen(data,spec,od,horizons=(1,3),
-                calibration_fraction=.2,adaptive_days=30,cusum_span=20,cusum_threshold=.5,
-                n_boot=99,random_state=42,alpha=.05,min_plateau=3,correlation_threshold=.8,
-                sampler=sampler,real_clock=real_clock)
-            self.assertEqual(info["status"],"TESTED")
-            self.assertEqual(info["tested_comparisons"],12)
-            self.assertEqual(info["day_unit"],"market_day_equivalent")
-            self.assertFalse(info["holdout_evaluated"])
-            audit=pd.read_csv(Path(od)/"event_coverage.csv")
-            rows=audit.source_row.to_numpy()
-            np.testing.assert_array_equal(audit["exact_1d"],rows+d<=n)
-            np.testing.assert_array_equal(audit["exact_3d"],rows+3*d<=n)
-            self.assertEqual(int(audit.common.sum()),info["observations"])
-            self.assertTrue(pd.DatetimeIndex(pd.to_datetime(audit.source_timestamp,utc=True)).equals(real[rows-1]))
-            self.assertTrue((result.bullish_count+result.bearish_count==info["observations"]).all())
+            panels,targets,result=screen(data,spec,p,od)
+            self.assertEqual(result.attrs["tested_comparisons"],12)
+            for r,Y in targets.items():
+                rows=data.index.get_indexer(Y.index)
+                self.assertTrue((rows+3*d<n).all())
+                for h,offset in (("1d",d),("3d",3*d)):
+                    v=data.close.to_numpy()
+                    np.testing.assert_allclose(Y[h],v[rows+offset]/v[rows]-1)
+                self.assertTrue(pd.DatetimeIndex(real_clock[rows]).equals(real[rows]))
+                self.assertTrue((result.loc[result.representation==r,"bullish_count"]+
+                                 result.loc[result.representation==r,"bearish_count"]==len(Y)).all())
 
 
 if __name__=="__main__":

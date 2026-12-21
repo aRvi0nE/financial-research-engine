@@ -48,3 +48,34 @@ def session_schedule(minute,left,right):
             missing.append(day)
             bounds.append((day,None,None))
     return bounds,missing
+
+
+def spot_sleeve_execution(study,settings,variant):
+    """Plug the existing intraday stop rules into the shared pipeline."""
+    from dataclasses import asdict
+    from research.general.pipeline import SessionSleeves
+    from research.general.barrier_execution import sleeve_returns
+    if variant not in EXIT_VARIANTS:
+        raise ValueError("Specify a fixed or trailing stop execution policy.")
+    def ledger(minute,fit):
+        first=minute.index[0].ceil("D")
+        last=minute.index[-1].floor("D")
+        days=pd.date_range(first,last-pd.Timedelta("1d"),freq="D")
+        bounds,_=session_schedule(minute,first,last)
+        cols={}; ready=[]
+        bank={c:item["value"] for c,item in fit.bank.items()}
+        for rep in dict.fromkeys(r for r,c in fit.representatives):
+            panel=study.observe(minute,rep,bank)
+            if len(panel.signals): ready.append(panel.signals.index[0].ceil("D"))
+            initial,trail=stop_distances(minute,rep)
+            for r,c in fit.representatives:
+                if r!=rep: continue
+                returns,_=sleeve_returns(minute,panel.signals[c],initial,
+                    trail if variant=="trailing_stop" else None,bounds,settings)
+                cols[f"{r}|{c}"]=returns.reindex(days,fill_value=0.)
+        result=pd.DataFrame(cols,index=days)
+        if ready: result=result.loc[max(ready):]
+        result.index=result.index+pd.Timedelta("1d")
+        return result
+    return SessionSleeves(ledger,dict(strategy=study.name,variant=variant,settings=asdict(settings),
+                ATR_LENGTH=ATR_LENGTH,INITIAL_ATR=INITIAL_ATR,TRAIL_ATR=TRAIL_ATR))

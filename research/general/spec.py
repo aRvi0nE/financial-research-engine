@@ -22,6 +22,12 @@ class ParameterSweep:
     labels: tuple[str, ...] | None = None
     return_horizon_days: int | None = None
     reference_values: tuple[Any, ...] | None = None
+    # Explicit interpolation contract for the current engine; no inference
+    # from string/tuple labels. Legacy coarse-only runners may omit these.
+    coordinate_to_value: Callable[[float], Any] | None = None
+    coordinate_to_reference: Callable[[float], Any] | None = None
+    refinement_scale: str = "linear"
+    refinement_integer: bool = False
 
     def __post_init__(self):
         if not self.name or not self.values or len(self.coordinates)!=len(self.values):
@@ -34,8 +40,8 @@ class ParameterSweep:
         if len(labels)!=len(self.values) or len(set(labels))!=len(labels):
             raise ValueError("Parameter labels must be unique within a sweep.")
         object.__setattr__(self,"labels",labels)
-        if self.return_horizon_days is not None and self.return_horizon_days not in (1,7,30,90):
-            raise ValueError("A matched horizon must be one of the protocol return horizons.")
+        if self.return_horizon_days is not None and (not isinstance(self.return_horizon_days, (int,float)) or not math.isfinite(self.return_horizon_days) or self.return_horizon_days<=0):
+            raise ValueError("Matched horizon must be positive; the run protocol validates membership.")
         if self.reference_values is not None and len(self.reference_values)!=len(self.values):
             raise ValueError("Provide one reference parameter per candidate.")
 

@@ -28,14 +28,14 @@ BOOTSTRAP_SEED=42
 MIN_EFFECTIVE_BLOCKS=8
 
 
-def _sharpe_from_sums(sums,squares,n):
+def _sharpe_from_sums(sums,squares,n,annualization=365.):
     mean=sums/n
     var=np.maximum((squares-n*mean**2)/(n-1),0.)
-    return np.divide(np.sqrt(365.)*mean,np.sqrt(var),
+    return np.divide(np.sqrt(annualization)*mean,np.sqrt(var),
                      out=np.zeros_like(mean),where=var>1e-24)
 
 
-def pbo_from_stats(stats,days,out):
+def pbo_from_stats(stats,days,out, *, annualization=365.):
     """16 chronological blocks, all 8/8 splits. Scores of fixed candidates."""
     out=Path(out)
     s=PBO_BLOCKS
@@ -60,8 +60,8 @@ def pbo_from_stats(stats,days,out):
     for a in range(0,len(masks),64):
         m=masks[a:a+64]
         ins=m@sums.T; insq=m@squares.T
-        isin=_sharpe_from_sums(ins,insq,n)
-        oos=_sharpe_from_sums(all_sums-ins,all_squares-insq,n)
+        isin=_sharpe_from_sums(ins,insq,n,annualization)
+        oos=_sharpe_from_sums(all_sums-ins,all_squares-insq,n,annualization)
         for j,(train,test) in enumerate(zip(isin,oos)):
             best=float(train.max())
             win=np.flatnonzero(np.abs(train-best)<=TIE_TOL)
@@ -111,7 +111,7 @@ def pbo_from_stats(stats,days,out):
     return result
 
 
-def _delta_and_influence(x):
+def _delta_and_influence(x,annualization=365.):
     """x[:,0]=equal, x[:,1]=trained. Sample-SD annualized Sharpe & delta influence."""
     x=np.asarray(x,dtype=float)
     n=len(x)
@@ -121,7 +121,7 @@ def _delta_and_influence(x):
     if (var<=1e-24).any() or not np.isfinite(var).all():
         return None,None
     sd=np.sqrt(var)
-    factor=np.sqrt(365.*(n-1.)/n)
+    factor=np.sqrt(annualization*(n-1.)/n)
     sr=factor*mean/sd
     # Delta method for mean / standard deviation; centered individual terms.
     psi=factor*(z/sd-(mean/(2.*sd**3))*(z*z-var))
@@ -185,7 +185,7 @@ def _bootstrap_se(influence,b):
     return float(np.sqrt(np.dot(sums,sums))/n)
 
 
-def compare_sharpes(equal_equity,trained_equity,has_fitted_comparison):
+def compare_sharpes(equal_equity,trained_equity,has_fitted_comparison, *, annualization=365.):
     """One-sided studentized circular pairs bootstrap of the net Sharpe gap.
 
     All inputs are finished evaluation days only. Return an explicit
@@ -211,7 +211,7 @@ def compare_sharpes(equal_equity,trained_equity,has_fitted_comparison):
     if np.array_equal(x[:,0],x[:,1]):
         result.update(status="NO_DIFFERENCE",delta_sharpe=0.,p_value=1.)
         return result
-    delta,psi=_delta_and_influence(x)
+    delta,psi=_delta_and_influence(x,annualization)
     if delta is None:
         return unavailable("A return series has zero variance.")
     result["delta_sharpe"]=delta
@@ -230,7 +230,7 @@ def compare_sharpes(equal_equity,trained_equity,has_fitted_comparison):
     for j in range(BOOTSTRAP_DRAWS):
         starts=rng.integers(0,n,size=m)
         ix=((starts[:,None]+offsets)%n).ravel()[:n]
-        d,p=_delta_and_influence(x[ix])
+        d,p=_delta_and_influence(x[ix],annualization)
         if d is None:
             continue
         s=_bootstrap_se(p,b)

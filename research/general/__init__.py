@@ -1,5 +1,8 @@
-"""Strategy-independent directional-forecast research engine."""
+"""Current public research engine."""
 from .spec import StrategySpec, ParameterSweep, ExecutionSpec
-from .weighting import run_engine
+from .config import ResearchClock, ResearchProtocol
+from .selection_pipeline import SessionStrategy
+from .pipeline import run_engine, SessionSleeves
 
-__all__ = ["StrategySpec", "ParameterSweep", "ExecutionSpec", "run_engine"]
+__all__ = ["StrategySpec","ParameterSweep","ExecutionSpec","ResearchClock",
+           "ResearchProtocol","SessionStrategy","SessionSleeves","run_engine"]

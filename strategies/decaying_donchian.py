@@ -67,6 +67,9 @@ def degrading_donchian_spec():
                 labels=tuple(f"{n}h / decay {h}d" for n in hours),
                 return_horizon_days=h,
                 reference_values=tuple(f"{n}h" for n in hours),
+                coordinate_to_value=lambda n,h=h:(f"{int(n)}h",h),
+                coordinate_to_reference=lambda n:f"{int(n)}h",
+                refinement_scale="log",refinement_integer=True,
             ) for h in HORIZONS
         ),
         version="matched-linear-v1",
