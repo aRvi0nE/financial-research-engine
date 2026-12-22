@@ -1,14 +1,38 @@
 # Financial Research Engine
 
-**A configuration-driven research toolkit for testing systematic trading hypotheses.**
+A personal Python/C++ project for testing trading ideas against historical market data.
 
-The project investigates whether a financial signal has statistically defensible predictive power, whether that evidence survives parameter refinement and chronological confirmation, and whether it translates into a feasible strategy after modeled costs. It is designed to reject weak hypotheses rather than report the best-looking backtest.
+The main question is simple: **does a rule that looks promising in historical data still work on later data, after accounting for chance and trading costs?**
 
-**Status:** research prototype; development evaluation only. No live trading system, proven profitable strategy, or final holdout validation is claimed.
+The engine automates the process so different strategies can be tested using the same research rules. I developed the project through iterative experiments, with AI-assisted programming and documentation. The aim was to learn how to test hypotheses rigorously, not to produce an attractive backtest at any cost.
 
-## Try it without market data
+This is a research prototype, not a live trading system. The experiments reported here did not establish a profitable strategy after modeled costs. The final reserved test datasets have not been evaluated by these runs.
 
-On Linux or WSL, with Python 3.12:
+## How it works
+
+The same research pipeline is used for each directional trading idea:
+
+```mermaid
+flowchart TD
+    A["Historical prices and trading rule"] --> B["Set aside final test data"]
+    B --> C["Search a broad range of parameters"]
+    C --> D["Check if the forecasts outperform chance"]
+    D --> E["Test nearby parameters on later data"]
+    E --> F["Keep stable regions and remove similar signals"]
+    F --> G["Simulate trades and train signal weights"]
+    G --> H["Evaluate on the next period"]
+    H --> I["Advance the training window and repeat"]
+    D -. "Nothing passes" .-> J["Stay in cash"]
+    E -. "Nothing passes" .-> J
+```
+
+For example, consider a rule that predicts rising prices after a breakout above a previous high. We want to know whether the forecasts are actually associated with higher future returns. If they are, we check nearby lookback lengths on new data rather than simply choosing the best-looking number. Only then do we simulate the orders, costs and portfolio returns.
+
+The **[methodology walkthrough](docs/architecture.md)** explains each step, the reason for it, and the code that implements it. The [research findings](docs/research_findings.md) show what happened in actual experiments.
+
+## Try it without downloading market data
+
+On Linux or WSL with Python 3.12:
 
 ```bash
 python3.12 -m venv .venv
@@ -17,95 +41,68 @@ python -m pip install -r requirements-demo.txt
 MPLBACKEND=Agg python run_engine.py --config configs/demo_synthetic.py --workers 1 --no-checkpoints
 ```
 
-The example generates a deterministic price series with deliberately persistent returns and tests two controls through the same public research entry point:
+This example creates artificial prices that tend to move in the same direction for several bars. It tries two forecasts:
 
-- **Positive control:** an informative, causal forecast; both development folds confirm a local parameter plateau, select a representative and execute it.
-- **Negative control:** a constant forecast; there is no testable contrast, so both folds remain in cash.
+- One predicts the direction of the previous price change. It finds a region of statistically significant parameters and reaches the execution stage.
+- The other always gives the same forecast. It cannot distinguish rising from falling prices, so the engine stays in cash.
 
-Reports and plots appear in timestamped directories under `results/demo_synthetic/`. No credentials, market-data download, or external dataset is needed.
+Reports and plots are written under `results/demo_synthetic/`.
 
-![Synthetic demonstration: confirmed parameter region and development equity for both controls](docs/images/synthetic_controls.png)
+![Synthetic confirmation results and equity for the two controls](docs/images/synthetic_controls.png)
 
-*Generated from the demo's actual confirmation tables and equity ledgers. Markers identify confirmation settings passing adjusted significance; the left plot is fold 1. The artificial price process deliberately contains a signal; this is a software verification example, not evidence of an investable edge.*
+*These are actual outputs of the synthetic demonstration. The price process was deliberately constructed to contain a predictable pattern. This example tests the software, not the profitability of real trading strategies.*
 
-## Research workflow
+## Experiments
 
-```mermaid
-flowchart TD
-    A["Strategy + configuration + historical data"] --> B["Frozen development prefix"]
-    B --> C["Chronological discovery"]
-    C --> D["Joint predictive-power tests"]
-    D --> E["Automatic local parameter refinement"]
-    E --> F["Embargoed chronological confirmation"]
-    F --> G["Confirmed plateaus and midpoint representatives"]
-    G --> H["Signal correlation grouping"]
-    H --> I["Cost-aware execution and weight training"]
-    I --> J["Walk-forward development evaluation"]
-    D -. "No discovery passes" .-> K["Cash"]
-    F -. "No confirmed plateau" .-> K
-    H -. "Missing execution inputs" .-> L["Explicit blocked status"]
-```
+Every configuration runs through the command `python run_engine.py --config configs/<file>.py`.
 
-For directional research, these steps belong to the shared orchestrator, not to independent strategy scripts. The experiment configuration declares the strategy, parameter geometry, representations, clock, target horizons and execution assumptions. Selection is based on predictive-power statistics; a completed backtest is a separate test of economic viability.
-
-## What is implemented
-
-- **Research integrity:** chronological splits, exclusive holdout boundaries, embargoes, causal observations, centered block-bootstrap maxT correction, automatic local refinement and correlation grouping.
-- **Modular strategies:** single-instrument persistent forecasts, session-restricted signals, synchronized multi-asset panels and hierarchical asset portfolios.
-- **Execution modeling:** fractional spot exposure, raw-contract futures ledgers with rollover accounting, and perpetual pairs with modeled fees, slippage, funding, quantity changes and margin checks.
-- **Portfolio construction:** nonnegative signal weights, rolling fit windows, conditional probability-of-backtest-overfitting diagnostics, prior-evaluation-only comparison of equal and trained weighting policies.
-- **Engineering:** bounded process workers, disk-backed arrays, local C++ replay kernels, input/code fingerprints, stage checkpoints, compatible fold recovery and machine-readable reports.
-- **Pair research:** correlation and Engle–Granger screening, chronological confirmation and rolling stationarity-persistence diagnostics. These are upstream research diagnostics, not automatically executable strategies.
-
-## Configuration catalogue
-
-All configurations are launched with `python run_engine.py --config configs/<file>.py`.
-
-| Configuration | Experiment |
+| Configuration | Question |
 | --- | --- |
-| [demo_synthetic.py](configs/demo_synthetic.py) | Data-free positive and negative controls |
-| [btc_donchian.py](configs/btc_donchian.py) | BTC directional Donchian research |
-| [btc_intraday.py](configs/btc_intraday.py) | Session trend signal and fixed-stop execution model |
-| [nq_inverse.py](configs/nq_inverse.py) | Exploratory inverse Donchian on NQ, selection only |
-| [nq_inverse_backtest.py](configs/nq_inverse_backtest.py) | NQ research with separate raw-contract execution |
-| [btc_residual.py](configs/btc_residual.py) | BTC-hedged altcoin residuals, separate bullish/bearish tracks |
-| [btc_residual_assets.py](configs/btc_residual_assets.py) | Per-asset significance, signal combination and capital allocation |
-| [crypto_pair_discovery.py](configs/crypto_pair_discovery.py) | Static pair correlation and cointegration screening |
-| [crypto_rolling_pairs.py](configs/crypto_rolling_pairs.py) | Rolling cointegration and frozen-hedge persistence |
+| [demo_synthetic.py](configs/demo_synthetic.py) | Does the software accept an informative artificial signal and reject a constant one? |
+| [btc_donchian.py](configs/btc_donchian.py) | Do breakouts in Bitcoin predict future returns? |
+| [btc_intraday.py](configs/btc_intraday.py) | Does an intraday trend signal predict returns, and how does fixed-stop trading perform? |
+| [nq_inverse.py](configs/nq_inverse.py) | Does the opposite of the original breakout signal predict Nasdaq futures returns? (Exploratory; no execution.) |
+| [nq_inverse_backtest.py](configs/nq_inverse_backtest.py) | How does that signal perform when trading modeled futures contracts? |
+| [btc_residual.py](configs/btc_residual.py) | Do altcoins revert toward their relationship with BTC? |
+| [btc_residual_assets.py](configs/btc_residual_assets.py) | Does testing and weighting each altcoin separately improve results? |
+| [crypto_pair_discovery.py](configs/crypto_pair_discovery.py) | Which historically available pairs have a stationary price relationship that survives confirmation? |
+| [crypto_rolling_pairs.py](configs/crypto_rolling_pairs.py) | Does recent cointegration persist into the next period? |
 
-Market-data configurations reference local data paths and may require additional dependencies and substantial disk space. Read [data setup and operations](docs/data_and_operations.md) before running them.
+The last two are statistical studies of pairs, not trading simulations. The market experiments need local datasets; see [data setup and operations](docs/data_and_operations.md).
 
-## Repository map
+## Where the code lives
 
-| Location | Responsibility |
+| Location | Purpose |
 | --- | --- |
-| `run_engine.py` | Public CLI; configuration and route dispatch |
-| `configs/` | Experiment settings and audited compatibility records |
-| `strategies/` | Causal signal implementations and adapters |
-| `research/general/` | Shared selection, inference, execution, allocation, provenance and recovery |
-| `research/` | Data normalization, clocks, sampling and futures candle utilities |
-| `pair_discovery.py`, `rolling_pair_discovery.py` | Upstream pair diagnostics |
-| `tests/` | Synthetic, integration and regression verification |
-| `docs/` | Architecture, operation and research outcomes |
+| `run_engine.py` | Read a configuration and start the appropriate experiment. |
+| `configs/` | Choose the strategy, parameters, data and research settings. |
+| `strategies/` | Define how a strategy generates signals. |
+| `research/general/` | Run the common tests, select signals, simulate trades and combine portfolios. |
+| `research/` | Load prices, construct candles and select observations. |
+| `pair_discovery.py`, `rolling_pair_discovery.py` | Study price relationships between pairs. |
+| `tests/` | Check that the software behaves as intended. |
+| `docs/` | Explain the method, operation and results. |
 
-## Verification
+Large experiments use parallel workers, temporary arrays stored on disk, and C++ functions for some time-consuming calculations. The program saves completed stages and checks that their inputs still match before reusing them.
 
-The full regression environment includes optional Parquet, statistical test and exchange-calendar dependencies. Install a C++ compiler with OpenMP (for example, `g++` on Ubuntu), then:
+## Run the tests
+
+Install a C++ compiler with OpenMP (such as `g++` on Ubuntu), then:
 
 ```bash
 python -m pip install -r requirements-test.txt
 MPLBACKEND=Agg python -m unittest discover -s tests -v
 ```
 
-The [CI workflow](.github/workflows/ci.yml) runs the suite and uploads the synthetic demo reports. Tests cover chronology, family-wide inference, refinement, cash fallback, execution accounting, native/reference parity and recovery. Synthetic verification is not independent validation on financial data.
+The [GitHub Actions workflow](.github/workflows/ci.yml) is configured to run the tests and save the synthetic example's reports. Tests check software behaviour; passing them does not establish a trading edge.
 
-## Documentation and results
+## Further reading
 
-- [Research architecture and methodology](docs/architecture.md) — how a hypothesis moves from observations to a portfolio.
-- [Data and operations](docs/data_and_operations.md) — input schemas, configuration, reports, dependencies and recovery.
-- [Development research findings](docs/research_findings.md) — observed negative results and what they do (and do not) establish.
-- [Detailed v3 protocol and implementation history](ENGINE_V3.md) — exact rules, numerical assumptions and project evolution.
-- [Futures candle coverage](FUTURES_CANDLE_COVERAGE.md) — data quality and quote-support audit.
-- [Research-engine contract](AGENTS.md) — constraints to preserve when extending the engine.
+- [How the research method works](docs/architecture.md) — start here.
+- [Data and operations](docs/data_and_operations.md) — input formats, running experiments and resuming interrupted runs.
+- [What the experiments found](docs/research_findings.md) — including negative results.
+- [Detailed protocol and implementation history](ENGINE_V3.md) — exact settings, exceptions and changes over time.
+- [Futures data coverage](FUTURES_CANDLE_COVERAGE.md) — data quality problems and handling.
+- [Rules for changing the engine](AGENTS.md) — safeguards used when developing new features.
 
-The repo deliberately excludes raw market archives, caches and generated backtest reports. Historical experiments identified predictive patterns that did **not** translate into profitable modeled execution, as well as weak cointegration persistence. The final holdouts remain reserved. See the findings for limitations and the evidence supporting those conclusions.
+Raw market data, generated results and local caches are not committed to this repository.

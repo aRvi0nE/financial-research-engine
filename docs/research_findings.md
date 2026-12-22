@@ -2,7 +2,7 @@
 
 [Return to README](../README.md)
 
-**Research outcome: no strategy was promoted to final holdout validation.** The examined signals either lacked confirmation, had negative modeled economic performance, or had weak evidence of persistence. This is a record of hypothesis rejection and methodology, not a claim that systematic trading in these markets cannot work.
+**None of the tested strategies established a profitable trading rule that was ready for the final reserved test.** Some signals failed statistical confirmation, some predicted returns but lost money in the simulated trading, and some price relationships did not reliably persist. These results tell us about the experiments we ran, not whether all systematic trading is impossible.
 
 These figures are transcribed from the project's historical local development-run summaries supplied during the research project. They are not new market backtests performed for this documentation revision. The underlying market archives and full private result directories are not distributed with the source. Summary identifiers are given below so the original artifacts can be located. The synthetic demo in the README is separate from all results here.
 
@@ -21,7 +21,7 @@ The 17-fold report is development-only, with an exclusive holdout cutoff of 2023
 
 ## 2. BTC-hedged residual mean reversion
 
-The hypothesis was that an altcoin's extreme cumulative return residual relative to its rolling BTC beta would normalize. Bullish and bearish entry events were tested separately. The pooled bullish hypothesis survived statistical discovery and local confirmation in all three development folds:
+The idea was to estimate how much an altcoin normally moves when Bitcoin moves, using a rolling regression. If the altcoin moved unusually far relative to this estimated relationship, would it move back toward it? The residual is the part of its return not explained by that fitted relationship. Bullish and bearish entry events were tested separately. The pooled bullish hypothesis survived statistical discovery and local confirmation in all three development folds:
 
 | Fold | Coarse passes | Frozen refinement comparisons | Confirmation passes | Plateaus | Representatives |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -38,13 +38,13 @@ The asset-specific alternative fitted signals per asset instead of pooling the p
 | Pooled bullish residual | -4.801 | -11.563 | -3.614 |
 | Asset-specific residual | -4.790 | -4.921 | -1.941 |
 
-All of these real-market summaries reported `holdout_evaluated: false`. Neither weighting approach established a positive net edge in these experiments. Significance and robust parameter geometry were not sufficient economic tests.
+All of these real-market summaries reported `holdout_evaluated: false`. Neither weighting approach established a positive net edge in these experiments. Passing the significance test across nearby parameter values was not enough to make trading profitable.
 
-One concrete diagnostic from the asset-level evaluation ledger: DOTUSDT's equal-weight model in fold 1 reported +4.13% gross price P&L relative to starting equity, 10.53% trading cost, negligible net funding received and ending equity 0.9361. Turnover erased the gross price gain under the provisional 10 bps per-leg transaction cost assumption. This does not establish that the real-world edge would survive lower costs, nor does it mean all losses were caused by commissions.
+One concrete diagnostic from the asset-level evaluation ledger: DOTUSDT's equal-weight model in fold 1 reported +4.13% gross price P&L relative to starting equity, 10.53% trading cost, negligible net funding received and ending equity 0.9361. Frequent trading erased the gross price gain under the provisional 0.1% per-leg transaction cost assumption (10 basis points). This does not establish that the real-world edge would survive lower costs, nor does it mean all losses were caused by commissions.
 
 ## 3. Correlation and cointegration screening
 
-The next experiment searched historically eligible crypto pairs rather than always using BTC as the hedge. It required positive return correlation, separately tested log-price cointegration in both regression orientations, adjusted for multiple testing, enforced positive hedge beta and I(1)-compatibility diagnostics, and then retested frozen survivors in later confirmation.
+The next experiment searched historically eligible crypto pairs rather than always using BTC as the hedge. It required positive return correlation, separately tested log-price cointegration in both regression orientations, adjusted for testing many pairs, checked that the hedge coefficient was positive and that both price series were consistent with the assumptions of the cointegration test (their differences are stationary but the levels are not), then retested only the selected pairs on later data.
 
 | Fold | Possible pairs | Correlation passes | Tested | Raw significant | Adjusted significant | Discovery passes incl. gates | Confirmation passes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -52,11 +52,11 @@ The next experiment searched historically eligible crypto pairs rather than alwa
 | 2 | 7,875 | 2,974 | 2,966 | 514 | 1 | 1 | 0 |
 | 3 | 9,870 | 3,193 | 3,185 | 725 | 3 | 2 | 0 |
 
-Zero pairs survived chronological confirmation. These results illustrate the difference between numerous nominally significant tests and defensible evidence after the declared family corrections and other gates. The three historical training folds overlap and their counts must not be interpreted as independent repetitions.
+Zero pairs survived chronological confirmation. Hundreds of tests appeared significant before the full correction for testing many pairs. Only a few passed that correction and the other selection rules, and none survived the later confirmation. The three historical training folds overlap and their counts must not be interpreted as independent repetitions.
 
 ## 4. Rolling cointegration persistence
 
-A separate diagnostic investigated whether a recent cointegration pass identified pairs with a stationary future spread. It computed 64 rolling snapshots overall; the table below refers only to the development-evaluation portion and the **frozen past hedge** forward ADF diagnostic.
+A separate diagnostic investigated whether a recent cointegration pass identified pairs with a stationary future spread. It computed 64 rolling snapshots overall; the table below refers only to the development-evaluation portion and the forward Augmented Dickey–Fuller (ADF) test of the spread calculated using a hedge ratio estimated in the past and then held fixed.
 
 | Past → future window | Recent nominal pass: future passes/testable | Recent nominal fail: future passes/testable |
 | --- | ---: | ---: |
@@ -65,7 +65,7 @@ A separate diagnostic investigated whether a recent cointegration pass identifie
 | 180d → 30d | 6/84 (7.14%) | 107/1,035 (10.34%) |
 | 180d → 90d | 1/7 (14.29%) | 18/280 (6.43%) |
 
-The conditional rates are inconsistent across lookbacks and some recent-pass groups are tiny. Shared assets, repeated tests and overlapping past windows prevent an independent-trials interpretation. Re-estimation of hedge ratios was evaluated separately; passing a stationarity test after re-estimation is not evidence that a frozen tradable hedge remains stable. These diagnostics did not justify promoting the static screen into a trading system.
+The success rates are inconsistent across lookbacks and some groups that passed the earlier test are tiny. Shared assets, repeated tests and overlapping past windows prevent an independent-trials interpretation. Re-estimation of hedge ratios was evaluated separately; passing a stationarity test after re-estimation is not evidence that a frozen tradable hedge remains stable. These diagnostics did not justify promoting the static screen into a trading system.
 
 ## 5. Lessons and limitations
 

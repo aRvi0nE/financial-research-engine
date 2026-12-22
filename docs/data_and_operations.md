@@ -4,9 +4,9 @@
 
 ## Environment
 
-The data-free demo needs only the pinned packages in [requirements-demo.txt](../requirements-demo.txt). For market research install [requirements.txt](../requirements.txt); [requirements-test.txt](../requirements-test.txt) also includes the optional pair-discovery and futures-session dependencies. Linux/WSL with Python 3.12 and g++ with OpenMP is the recommended full environment. Native kernels compile locally on demand.
+The demo uses artificial prices and needs only the fixed package versions in [requirements-demo.txt](../requirements-demo.txt). For market research install [requirements.txt](../requirements.txt); [requirements-test.txt](../requirements-test.txt) also includes the optional pair-discovery and futures-session dependencies. Linux/WSL with Python 3.12 and g++ with OpenMP is the recommended full environment. The program compiles its C++ calculation functions locally when needed.
 
-None of the configurations need exchange credentials for historical research. Configurations are **executable Python files** loaded by the CLI; run only source that you trust.
+None of the configurations need exchange credentials for historical research. Configurations are **executable Python files** loaded by the command-line program; run only source that you trust.
 
 ## Data layout
 
@@ -29,11 +29,11 @@ The historical project used the Hugging Face dataset `ismatsamadov/binance-usdt-
 | `~/crypto_raw/um_klines_1m/` | Parquet: `symbol`, UTC timestamp `open_time`, `close`, `quote_volume` |
 | `~/crypto_raw/um_funding/` | Historical funding records with symbol, funding time, interval and rate |
 
-See [panel_data.py](../research/general/panel_data.py) and [perpetual_sleeves.py](../research/general/perpetual_sleeves.py) for validation and required types. Minute opening timestamps are converted to completed bar times. Native 5-minute and coarser candles must be complete; zero-volume bars are not executable prices. The loader makes an hourly prior-volume liquidity ranking and preserves historical eligibility when constructing the fine panel. No future membership is used in earlier folds.
+See [panel_data.py](../research/general/panel_data.py) and [perpetual_sleeves.py](../research/general/perpetual_sleeves.py) for validation and required types. Minute opening timestamps are converted to completed bar times. Native 5-minute and coarser candles must be complete; zero-volume bars are not executable prices. The loader uses hourly data to rank assets by their trading volume from earlier days. This ranking is made daily and determines which assets are eligible. The faster candle series preserves that historical eligibility; later rankings do not change who was eligible earlier.
 
-The residual and pair diagnostics seal the exclusive cutoff at 2025-07-03 00:00 UTC. Known delisting notices and settlement dates are part of the configuration, but are not a complete historical contract master. Missing funding/price histories must remain explicit rather than guessed. The permitted funding mark proxy is the latest observed traded close for a held leg at a missing trade candle; its usage is recorded. That proxy does not authorize an order fill.
+The residual and pair diagnostics seal the exclusive cutoff at 2025-07-03 00:00 UTC. Known delisting notices and settlement dates are part of the configuration, but are not a complete historical contract master. Missing funding/price histories must remain explicit rather than guessed. If a funding payment is due and the held leg has no traded price at that time, the model may use its latest observed traded close to estimate the payment. It records when this happens. That price cannot be used to fill an order.
 
-The existing perpetual model uses 5 bps modeled fee + 5 bps modeled slippage per leg per transaction, actual archived funding, dimensionless capital and a next completed native close fill proxy. They are provisional assumptions, not an exchange fee schedule or a fill guarantee.
+The existing perpetual model uses 0.05% modeled fee + 0.05% modeled slippage per leg per transaction (5 + 5 basis points), actual archived funding, capital normalized to one, and an assumed fill at the next completed native candle close. They are provisional assumptions, not an exchange fee schedule or a fill guarantee.
 
 ### Nasdaq futures
 
@@ -86,7 +86,7 @@ Without `--track` the configured tracks run automatically. `--data` overrides th
 
 ### Memory and restart
 
-The runtime defaults to a RAM-aware CPU worker limit, capped at eight. Below 6 GiB it uses one worker, below 12 GiB at most two, and below 20 GiB at most four. `--workers N` overrides this, but can cause out-of-memory termination. Large synchronized panels use disk-backed arrays; leave adequate disk space and put `--scratch-dir` on real disk rather than tmpfs. Even bounded worker allocation is not a hard guarantee against OOM.
+The runtime defaults to a limit on parallel CPU workers based on available RAM, capped at eight. Below 6 GiB it uses one worker, below 12 GiB at most two, and below 20 GiB at most four. `--workers N` overrides this, but can cause out-of-memory termination. Large synchronized price arrays can be stored on disk instead of entirely in RAM; leave adequate disk space and put `--scratch-dir` on real disk rather than tmpfs. This limit does not guarantee that the process cannot run out of memory.
 
 By default, selection checkpoints live under `~/.cache/financial_research_engine/research_checkpoints`. The loader also caches development panel data. A panel-cache key depends on source file metadata, reader code and the data configuration; it is not a full raw-archive checksum. The constructed development panel content is separately hashed.
 
@@ -97,7 +97,7 @@ By default, selection checkpoints live under `~/.cache/financial_research_engine
 
 The legacy `recover_selection_checkpoints.py` helper is for the specifically audited older selection format, not a way to bypass mismatched inputs. Use only after reading its help and [implementation history](../ENGINE_V3.md).
 
-Resume keys include relevant data, configuration, protocol, source code and numerical environment. Changed source or input may require recomputation. Integrity digests detect corrupted/incompatible artifacts; they do not prove who originally produced them.
+Saved stages record identifiers derived from the relevant data, configuration, research rules, source code and numerical software environment. The engine compares those identifiers before reuse. Changed source or input may require recomputation. Checksums help detect corrupted or incompatible files; they do not prove who originally produced them.
 
 ## Reading reports
 
