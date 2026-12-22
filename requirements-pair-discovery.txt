@@ -1,0 +1,2 @@
+# Optional pair-discovery diagnostic dependency (tested version).
+statsmodels==0.14.6

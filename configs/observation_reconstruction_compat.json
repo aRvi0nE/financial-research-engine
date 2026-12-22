@@ -1,0 +1,33 @@
+{
+  "revision": "exact_plateau_projection_v1",
+  "changed": {
+    "research/general/fold_resume.py": {
+      "old": "c94b28cd872b8066b45114f509cf59cb54637ca8cbc642fb0c74eff739eb46c9",
+      "new": "ce0e23ab6246af1a909daaa47037afb980e6be48189cdca7ae8158e1e8797962"
+    },
+    "research/general/forecast_validation.py": {
+      "old": "17b6dc89f9bc5b007b4d7cff7b26929ce425d4acc0a3d49ee3b6e3abed9b34bf",
+      "new": "62539f365ce89e8b5d4a6f9106fb73145ed9c02a50db23394f32024cf156a002"
+    },
+    "research/general/pipeline.py": {
+      "old": "c254dafd48f1910bb45af95356473e212189f047052206577dda214bbb48f24c",
+      "new": "f96d3533603fd4c633273d8a804654ea7547e9097c418305b3c58cf64204e132"
+    },
+    "research/general/selection_pipeline.py": {
+      "old": "1d3b4ef53c0ccc0579f52fb5ea8b28aab12bd67f1f5e2b06eeaad2600ce6a715",
+      "new": "403ba6f2d2fcda7e406af16fb3475112a4967f9091ceb8dcbe8866c65d6209e0"
+    },
+    "research/general/selection_reuse.py": {
+      "old": "c7c5a76a1bab39551b02054f38bbb268ddc3bd65d52e28a939e56fa60ee8e453",
+      "new": "c9c81b3f60b818f79e3615d1f0555d709e7a55ef4f4681ca4ff21c953ad451df"
+    },
+    "research/general/signal_study.py": {
+      "old": "325eee6b5091e0b28af815c4d2db9c4f7fd14730eb259f7e2ea83f8da2369dc0",
+      "new": "3fe73cc038c3c80622b5fd34d6494215bee5b7500a0c64a7fa02be0945b40b1c"
+    },
+    "strategies/btc_residual.py": {
+      "old": "a8f57ec68a6e4c03fc47d51ad1d2f5786f71ad6cdffb387b7f86a513bd7e754e",
+      "new": "bad9d72694f225c59646c62ae9d9266708feb063461ca72ab97510dbe316a353"
+    }
+  }
+}

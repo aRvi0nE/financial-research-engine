@@ -1,0 +1,29 @@
+{
+  "revision": "opt_in_asset_portfolios_v1",
+  "changed": {
+    "research/general/_asset_pair_replay.cpp": {
+      "old": null,
+      "new": "714568f67df034ba96decab14985ebe81fe98ec495102b6d70387362746f63da"
+    },
+    "research/general/asset_pair_native.py": {
+      "old": null,
+      "new": "217964914b51b37c100b63b9c421bdc2d4aa2b9f50fd1c33c83120ba45b3ad08"
+    },
+    "research/general/asset_portfolios.py": {
+      "old": null,
+      "new": "3085134458ce9a5ea8a031bb1b7b8a8a726e4aa54a5388b9861d73a99a2fb0e1"
+    },
+    "research/general/fold_resume.py": {
+      "old": "ce0e23ab6246af1a909daaa47037afb980e6be48189cdca7ae8158e1e8797962",
+      "new": "6d269266087a71868faab2d4f5efac55016289d758668d04f8fb08786c489866"
+    },
+    "research/general/pipeline.py": {
+      "old": "f96d3533603fd4c633273d8a804654ea7547e9097c418305b3c58cf64204e132",
+      "new": "46cf8df364dd1c8d3cc9b5837fd515db4b76d6880ae80955ebde0c88dda4f2f4"
+    },
+    "strategies/residual_asset_portfolio.py": {
+      "old": null,
+      "new": "03294bb380d53fd3eaf2dda4e76a758d8710ffcadb1c543f23c12a41d5b5a4cd"
+    }
+  }
+}

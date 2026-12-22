@@ -10,7 +10,8 @@ Read ENGINE_V3.md before changing research code.
   constraints and, when needed, actual execution details. Horizons, clock
   units, inference and walk-forward scheduling are protocol inputs.
 - The orchestrator owns the mandatory sequence: development prefix, discovery
-  sampling/observations, broad joint test, automatically frozen local
+  sampling/observations (including optional pre-inference, duration-only
+  horizon calibration on the discovery prefix), broad joint test, automatically frozen local
   refinement, embargoed chronological confirmation, confirmed plateau
   midpoints, correlation grouping, cost-aware weight training, chronological
   evaluation and prior-only paired weight-policy validation. No coarse

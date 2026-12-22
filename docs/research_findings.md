@@ -1,0 +1,93 @@
+# Development research findings
+
+[Return to README](../README.md)
+
+**Research outcome: no strategy was promoted to final holdout validation.** The examined signals either lacked confirmation, had negative modeled economic performance, or had weak evidence of persistence. This is a record of hypothesis rejection and methodology, not a claim that systematic trading in these markets cannot work.
+
+These figures are transcribed from the project's historical local development-run summaries supplied during the research project. They are not new market backtests performed for this documentation revision. The underlying market archives and full private result directories are not distributed with the source. Summary identifiers are given below so the original artifacts can be located. The synthetic demo in the README is separate from all results here.
+
+## 1. Predictive power versus executable performance
+
+The inverse Donchian experiment on NQ is exploratory: its direction was selected after inspecting prior development results.
+
+| NQ inverse study | Net Sharpe |
+| --- | ---: |
+| Walk-forward selected policy | -0.173 |
+| Equal-weight policy | -0.173 |
+| Trained-weight policy | -0.058 |
+| Buy and hold | 0.614 |
+
+The 17-fold report is development-only, with an exclusive holdout cutoff of 2023-07-28 06:50:24 UTC. Early folds with insufficient history remained in cash. The benchmark and strategy are modeled under the configured hypothetical account/contract assumptions, not realized brokerage performance.
+
+## 2. BTC-hedged residual mean reversion
+
+The hypothesis was that an altcoin's extreme cumulative return residual relative to its rolling BTC beta would normalize. Bullish and bearish entry events were tested separately. The pooled bullish hypothesis survived statistical discovery and local confirmation in all three development folds:
+
+| Fold | Coarse passes | Frozen refinement comparisons | Confirmation passes | Plateaus | Representatives |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 88 | 2,589 | 996 | 30 | 26 |
+| 2 | 119 | 3,175 | 1,643 | 51 | 32 |
+| 3 | 90 | 2,091 | 900 | 38 | 31 |
+
+Counts are hypothesis or representative counts as reported by the engine, not independent profitable trades. The bearish track produced no discovery seeds in any fold and appropriately held cash.
+
+The asset-specific alternative fitted signals per asset instead of pooling the predictive tests, correcting across the historical roster and then training asset-level allocations. It retained 3, 1 and 0 assets across the three folds (5, 3 and 0 representatives, respectively).
+
+| Development execution (Jan 2024–Jul 2025) | Selected policy Sharpe | Equal Sharpe | Trained Sharpe |
+| --- | ---: | ---: | ---: |
+| Pooled bullish residual | -4.801 | -11.563 | -3.614 |
+| Asset-specific residual | -4.790 | -4.921 | -1.941 |
+
+All of these real-market summaries reported `holdout_evaluated: false`. Neither weighting approach established a positive net edge in these experiments. Significance and robust parameter geometry were not sufficient economic tests.
+
+One concrete diagnostic from the asset-level evaluation ledger: DOTUSDT's equal-weight model in fold 1 reported +4.13% gross price P&L relative to starting equity, 10.53% trading cost, negligible net funding received and ending equity 0.9361. Turnover erased the gross price gain under the provisional 10 bps per-leg transaction cost assumption. This does not establish that the real-world edge would survive lower costs, nor does it mean all losses were caused by commissions.
+
+## 3. Correlation and cointegration screening
+
+The next experiment searched historically eligible crypto pairs rather than always using BTC as the hedge. It required positive return correlation, separately tested log-price cointegration in both regression orientations, adjusted for multiple testing, enforced positive hedge beta and I(1)-compatibility diagnostics, and then retested frozen survivors in later confirmation.
+
+| Fold | Possible pairs | Correlation passes | Tested | Raw significant | Adjusted significant | Discovery passes incl. gates | Confirmation passes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 6,328 | 2,709 | 2,698 | 485 | 1 | 1 | 0 |
+| 2 | 7,875 | 2,974 | 2,966 | 514 | 1 | 1 | 0 |
+| 3 | 9,870 | 3,193 | 3,185 | 725 | 3 | 2 | 0 |
+
+Zero pairs survived chronological confirmation. These results illustrate the difference between numerous nominally significant tests and defensible evidence after the declared family corrections and other gates. The three historical training folds overlap and their counts must not be interpreted as independent repetitions.
+
+## 4. Rolling cointegration persistence
+
+A separate diagnostic investigated whether a recent cointegration pass identified pairs with a stationary future spread. It computed 64 rolling snapshots overall; the table below refers only to the development-evaluation portion and the **frozen past hedge** forward ADF diagnostic.
+
+| Past → future window | Recent nominal pass: future passes/testable | Recent nominal fail: future passes/testable |
+| --- | ---: | ---: |
+| 90d → 30d | 7/65 (10.77%) | 154/1,642 (9.38%) |
+| 90d → 90d | 3/19 (15.79%) | 36/425 (8.47%) |
+| 180d → 30d | 6/84 (7.14%) | 107/1,035 (10.34%) |
+| 180d → 90d | 1/7 (14.29%) | 18/280 (6.43%) |
+
+The conditional rates are inconsistent across lookbacks and some recent-pass groups are tiny. Shared assets, repeated tests and overlapping past windows prevent an independent-trials interpretation. Re-estimation of hedge ratios was evaluated separately; passing a stationarity test after re-estimation is not evidence that a frozen tradable hedge remains stable. These diagnostics did not justify promoting the static screen into a trading system.
+
+## 5. Lessons and limitations
+
+- Statistical effects can coexist with negative execution returns, and the scale of turnover matters.
+- Correct family accounting and chronological confirmation can reject apparently attractive parameter settings or pairs.
+- Cross-asset allocation cannot repair an unreliable underlying signal by itself.
+- Historical data quality (missing candles, inactive contracts, quote availability, funding and delistings) can block an otherwise testable strategy. The engine records these instead of inventing prices or trades.
+- A strategy's results depend on its hypotheses, data, costs and execution rules. This exploration does not rule out other statistical-arbitrage strategies, instruments or execution approaches.
+
+The next research phase would require a separately defined hypothesis and a frozen validation plan. The final holdouts were not used for these reported studies.
+
+## Source artifact index
+
+Original user-exported run summaries (local, not shipped with the source):
+
+| Experiment | Summary identifier |
+| --- | --- |
+| NQ inverse development execution | `summary(20261221-023445).json` |
+| Pooled bullish crypto | `summary(20261222-023435).json` |
+| Pooled bearish crypto | `summary(20261222-025503).json` |
+| Asset-specific crypto | `summary(20261222-033416).json` |
+| Static pairs | `summary(20261222-120029).json` |
+| Rolling pair diagnostic | `summary(20261222-122501).json` |
+
+The DOT example is from the local fold-01 `assets/DOTUSDT/evaluation_execution/combined_ledger_summary.json` output. This is a compact research record, not a reproduction bundle for the private market data or a statement of independent audit.

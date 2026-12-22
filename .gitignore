@@ -6,3 +6,30 @@ data/
 *.csv
 *.npz
 *:Zone.Identifier
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Generated datasets, archives and executable caches
+*.parquet
+*.log
+*.zip
+*.tar.gz
+*.bin
+*.so
+*.pyd
+*.dll
+*.dylib
+.cache/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+build/
+dist/
+*.egg-info/

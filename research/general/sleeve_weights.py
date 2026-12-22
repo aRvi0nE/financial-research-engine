@@ -12,13 +12,20 @@ from .weighting import _grid, WINDOW_DAYS
 from .weight_validation import pbo_from_stats, PBO_BLOCKS, TIE_TOL, compare_sharpes
 
 
-def fit_weights(returns,out, *, annualization=365.):
+def static_returns(returns,weights):
+    """Fixed allocation at phase start; no unpaid rebalancing of open legs."""
+    x=np.asarray(returns,float)
+    equity=np.vstack([np.ones(x.shape[1]),np.cumprod(1+x,axis=0)])@np.asarray(weights,float).T
+    return np.divide(equity[1:],equity[:-1],out=np.ones_like(equity[1:]),where=equity[:-1]>0)-1
+
+def fit_weights(returns,out, *, annualization=365., static=False):
     out=Path(out); out.mkdir(parents=True,exist_ok=True)
     n=returns.shape[1]; nd=len(returns)
     equal=np.full(n,1./n) if n else np.empty(0)
     def finish(w,status,pbo=None,**kw):
         report=dict(status=status,weights=w.tolist(),training_days=nd,
                     pbo=pbo or dict(status="NOT_TESTABLE",pbo=None,reason=status),**kw)
+        if static: report["capital_policy"]="fixed sleeve allocations; no daily rebalancing"
         (out/"weights.json").write_text(json.dumps(report,indent=2,allow_nan=False)+"\n")
         return w,report
     if n<2:
@@ -31,7 +38,7 @@ def fit_weights(returns,out, *, annualization=365.):
     x=returns.to_numpy(dtype=float)
     if not np.isfinite(x).all() or (x<-1-1e-12).any():
         raise ValueError("Invalid daily sleeve returns.")
-    r=x@grid.T
+    r=static_returns(x,grid) if static else x@grid.T
     ruined=(r<=-1+1e-12)
     # A fully ruined portfolio remains ruined on all subsequent days.
     prior=np.vstack([np.zeros((1,len(grid)),dtype=bool),
@@ -54,8 +61,14 @@ def fit_weights(returns,out, *, annualization=365.):
     rows=[]; winners=[]
     for a in range(nd-WINDOW_DAYS+1):
         b=a+WINDOW_DAYS
-        total=prefix[b]-prefix[a]
-        sq=squares[b]-squares[a]
+        if static:
+            # Reinitialize allocations for each 234-day weight-scoring window.
+            # Underlying sleeve trades remain their causal modeled paths.
+            rr=static_returns(x[a:b],grid)
+            total=rr.sum(axis=0); sq=np.square(rr).sum(axis=0)
+        else:
+            total=prefix[b]-prefix[a]
+            sq=squares[b]-squares[a]
         v=np.maximum((sq-total*total/WINDOW_DAYS)/(WINDOW_DAYS-1),0.)
         scores=np.divide(np.sqrt(annualization)*total/WINDOW_DAYS,np.sqrt(v),
                          out=np.zeros_like(total),where=v>1e-24)

@@ -1,0 +1,17 @@
+{
+  "revision": "funding_missing_candle_proxy_v1",
+  "changed": {
+    "research/general/pipeline.py": {
+      "old": "150e44f052231849bfc02559456c7d8f651e3929bbc3e89f66746cc27fbd9e80",
+      "new": "3c1e88e116c2acb8a44ae1f995021ff35041e94270946e5ce14e4b4d08f7630e"
+    },
+    "research/general/perpetual_sleeves.py": {
+      "old": "edf9df08ecc262d800ad11a7a49d304821711c7d816bb46ad956d32eacaf1887",
+      "new": "e829f395196f3a53d5759d2b8ad7b1186fca239fbc4f87a60f3eb02f6c157787"
+    },
+    "strategies/btc_residual.py": {
+      "old": "309144aee349bba1c6bf5e243cba34236c99430b0fa62d6945940872f2a4e243",
+      "new": "43606b8e5b75d430c96b170ec3c83a8cfd196233240b85ef85ad0eec93faf9a0"
+    }
+  }
+}

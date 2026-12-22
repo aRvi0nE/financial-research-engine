@@ -13,10 +13,18 @@ def correlation_filter(X, threshold=0.8):
     if not np.isfinite(X.to_numpy()).all() or (X.std(ddof=0) <= 0).any():
         raise ValueError("Undefined candidate correlations.")
     corr = X.corr()
+    return group_correlation(corr,threshold)
+
+def group_correlation(corr,threshold=0.8):
+    """Same deterministic complete-link grouping for an existing Pearson matrix."""
+    if corr.shape[1]==0:
+        return [],pd.DataFrame(columns=["indicator","group","representative"]),corr
+    if list(corr.index)!=list(corr.columns) or corr.columns.has_duplicates:
+        raise ValueError("Invalid candidate correlation matrix.")
     a = np.clip(np.abs(corr.to_numpy()), 0, 1)
     if not np.isfinite(a).all():
         raise ValueError("Undefined candidate correlations.")
-    groups = [(i,) for i in range(len(X.columns))]
+    groups = [(i,) for i in range(len(corr.columns))]
     while True:
         candidates = []
         for i in range(len(groups)):
@@ -31,7 +39,7 @@ def correlation_filter(X, threshold=0.8):
     reps, members = [], []
     for group, g in enumerate(groups, 1):
         chosen = min(g, key=lambda i: (-a[i,list(g)].mean(), i))
-        reps.append(X.columns[chosen])
-        members.extend({"indicator": X.columns[i], "group": group,
+        reps.append(corr.columns[chosen])
+        members.extend({"indicator": corr.columns[i], "group": group,
                         "representative": i == chosen} for i in g)
     return reps, pd.DataFrame(members), corr

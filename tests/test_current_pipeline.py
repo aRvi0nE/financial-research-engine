@@ -178,10 +178,89 @@ class CurrentPipelineTests(unittest.TestCase):
             equity=p._simulate(ix,-np.ones(4),np.zeros(4,bool),True)[:,0]
             np.testing.assert_allclose(equity,[.999,0,0,0])
 
+    def test_completed_selection_reuse(self):
+        import json
+        f=fixture()
+        p=policy()
+        with TemporaryDirectory() as d:
+            kwargs=dict(data=f,strategy=strategy(),protocol=p,cutoff=f.timestamp.iloc[-1]+pd.Timedelta(days=1),
+                        instrument_kind="spot",output_dir=d)
+            prior=run_engine(**kwargs)
+            a=run_engine(**kwargs,execution=ExecutionSpec(cost_per_side=.001),reuse_selection="latest")
+            b=run_engine(**kwargs,execution=ExecutionSpec(cost_per_side=.001))
+            pd.testing.assert_frame_equal(pd.read_csv(a/"daily.csv"),pd.read_csv(b/"daily.csv"))
+            sa=json.loads((a/"summary.json").read_text())
+            self.assertTrue(all(x["selection_reused"] for x in sa["folds"]))
+            f.loc[0,"close"]+=1
+            with self.assertRaisesRegex(ValueError,"data_hash"):
+                run_engine(**kwargs,execution=ExecutionSpec(),reuse_selection=prior)
+
+    def test_native_futures_matches_reference(self):
+        from research.general.futures_execution import FuturesPortfolio,FuturesSettings
+        rng=np.random.default_rng(128)
+        n=1000; k=7
+        ix=pd.date_range("2020-01-01",periods=n,freq="min",tz="UTC")
+        roll=np.zeros(n,bool); roll[[55,189,800]]=True
+        price=1000+np.cumsum(rng.normal(0,2,n))
+        new=np.where(roll,price+20,np.nan)
+        price[1:]+=np.cumsum(roll[:-1])*20
+        new=np.where(roll,price+20,np.nan)
+        cost=rng.uniform(1,3,n); next_cost=np.where(roll,cost+1,np.nan)
+        target=rng.choice([-1.,-.7,-.5,-.49,0.,.49,.5,.7,1.],(n,k))
+        force=rng.random(n)<.01
+        for position in ("long_cash","long_short"):
+            s=FuturesSettings("T",500,3,2,.25,1,1,8,90,75,position)
+            p=FuturesPortfolio("unused","unused",s)
+            p.raw=pd.DataFrame(dict(price=price,cost=cost,roll=roll,next_price=new,next_cost=next_cost),index=ix)
+            # Original vectorized Python reference from pre-native engine.
+            equity=np.full(k,s.capital_usd,dtype=float); pos=np.zeros(k,int); stopped=np.zeros(k,bool)
+            mark=price[0]; expected=[]
+            for j in range(n):
+                equity+=pos*s.multiplier_usd*(price[j]-mark)
+                bad=(equity<=0)|((pos!=0)&(equity<s.maintenance_margin_usd*np.abs(pos)))
+                equity[bad]-=np.abs(pos[bad])*cost[j]; pos[bad]=0; stopped|=bad
+                desired=np.sign(target[j])*np.floor(np.abs(target[j])*s.max_contracts+.5)
+                if position=="long_cash": desired=np.maximum(desired,0)
+                desired=np.where(stopped|force[j]|(j==n-1),0,desired).astype(int)
+                cap=np.floor(np.maximum(equity-np.abs(pos)*cost[j],0.)/
+                            (s.initial_margin_usd+(next_cost[j] if roll[j] else cost[j]))).astype(int)
+                desired=np.clip(desired,-cap,cap)
+                if roll[j]:
+                    equity-=np.abs(pos)*cost[j]+np.abs(desired)*next_cost[j]; mark=new[j]
+                else:
+                    equity-=np.abs(desired-pos)*cost[j]; mark=price[j]
+                pos=desired; ruined=equity<=0; stopped|=ruined; pos[ruined]=0; equity[ruined]=0.
+                expected.append(np.maximum(equity,0.)/s.capital_usd)
+            expected=np.array(expected)
+            np.testing.assert_array_equal(p._simulate(ix,target,force,True),expected)
+            ends=np.arange(9,n,10)
+            np.testing.assert_array_equal(p._simulate(ix,target,force,True,ends=ends),expected[ends])
+
+    def test_futures_weight_search(self):
+        from research.general.futures_execution import FuturesPortfolio,FuturesSettings
+        from types import SimpleNamespace
+        ix=sequence_index(260,1)
+        rng=np.random.default_rng(42)
+        f=pd.DataFrame({"close":100+np.cumsum(rng.normal(0,1,len(ix)))},index=ix)
+        p=FuturesPortfolio("unused","unused",FuturesSettings("T",250000.,1,2.,.25,1.,1.,8.,30000.,25000.,"long_short"))
+        p.raw=pd.DataFrame(dict(price=f.close,cost=1.,roll=False,next_price=np.nan,next_cost=np.nan),index=ix)
+        class Adapter:
+            def scores(self,data,fit,query):
+                j=(query.asi8-ix[0].value)//pd.Timedelta("1d").value
+                return np.column_stack([np.ones(len(query)),np.where(j%3==0,1.,-1.)])
+        with TemporaryDirectory() as d:
+            equal,trained,report=p.prepare_fold(Adapter(),SimpleNamespace(representatives=(("r","a"),("r","b"))),
+                f.iloc[:250],f.iloc[250:],ix,policy(),Path(d),None)
+            self.assertEqual(report["status"],"TRAINED")
+            self.assertEqual(report["pbo"]["number_of_weight_combinations"],101)
+            self.assertEqual(report["pbo"]["number_of_splits"],12870)
+            self.assertEqual(equal.shape,(10,))
+            self.assertEqual(trained.shape,(10,))
+
     def test_config_examples_construct(self):
         import runpy
         from research.general.selection_pipeline import _validate_grid
-        for path in ("configs/nq_inverse.py","configs/btc_donchian.py","configs/btc_intraday.py"):
+        for path in ("configs/nq_inverse.py","configs/nq_inverse_backtest.py","configs/btc_donchian.py","configs/btc_intraday.py"):
             conf=runpy.run_path(path)["CONFIG"]
             adapter=make_adapter(conf["strategy"],conf["protocol"])
             for grid in adapter.grids: _validate_grid(grid)

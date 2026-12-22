@@ -1,0 +1,5 @@
+# Complete test environment (including optional market-data and pair routes).
+-r requirements-demo.txt
+-r requirements.txt
+-r requirements-pair-discovery.txt
+pandas-market-calendars>=4

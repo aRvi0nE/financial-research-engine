@@ -10,6 +10,34 @@ import pandas as pd
 
 KEYS=["representation","candidate_id","future_window","contrast"]
 
+def _times(index):
+    if isinstance(index,pd.MultiIndex):
+        if index.names!=["timestamp","instrument"]:
+            raise ValueError("Expected synchronized (timestamp, instrument) index.")
+        return pd.DatetimeIndex(index.get_level_values("timestamp"))
+    return index
+
+def _bootstrap_batch(job):
+    batch,sizes,loc=job
+    daily=np.column_stack([z for _,z in batch])
+    daily-=daily.mean(axis=0)
+    prefix=np.vstack([np.zeros((1,len(batch))),np.cumsum(np.vstack([daily,daily]),axis=0)])
+    # For very long histories with tiny blocks, regenerate the identical
+    # seeded sequence in bounded chunks rather than allocate a huge draw matrix.
+    if isinstance(loc,tuple):
+        draws,nd,seed=loc; rng=np.random.default_rng(seed)
+    else:
+        draws=len(loc); rng=None
+    boot=np.empty((draws,len(batch)))
+    # Bound temporary gather arrays to ~8 MiB each where a single draw fits.
+    chunk=max(1,min(128,8*1024**2//max(8,8*len(sizes)*len(batch))))
+    for j in range(0,len(boot),chunk):
+        x=loc[j:j+chunk] if rng is None else np.array([
+            rng.integers(0,nd,len(sizes)) for _ in range(min(chunk,draws-j))])
+        boot[j:j+chunk]=(prefix[x+sizes]-prefix[x]).sum(axis=1)
+    se=boot.std(axis=0,ddof=1); valid=np.isfinite(se)&(se>0)
+    return np.asarray([k for k,_ in batch]),boot,se,valid
+
 def test_family(panels, targets, plan, protocol, *, sparse=False):
     """Return one row per planned comparison, even if untestable."""
     for r,X in panels.items():
@@ -17,30 +45,36 @@ def test_family(panels, targets, plan, protocol, *, sparse=False):
             raise ValueError("Forecast and target observation indices must align exactly.")
     rows=[]; work=[]
     shift=pd.Timedelta(nanoseconds=1 if protocol.clock.market else 0)
-    indices=[p.index for p in panels.values() if len(p)]
+    indices=[_times(p.index) for p in panels.values() if len(p)]
     first=min((ix[0]-shift).normalize() for ix in indices) if indices else None
     last=max((ix[-1]-shift).normalize() for ix in indices) if indices else None
     nd=0 if first is None else int((last-first)/pd.Timedelta("1d"))+1
+    day_index={} if first is None else {
+        r:((_times(X.index)-shift).normalize()-first).days.to_numpy(dtype=int)
+        for r,X in panels.items()}
     for r,c,h in plan:
+        available=(r in panels and c in panels[r] and h in targets[r] and nd>=2*protocol.block_days)
+        if available:
+            x=panels[r][c].to_numpy(float); y=targets[r][h].to_numpy(float)
+            ok=np.isfinite(x)&np.isfinite(y)
+            x=x[ok]; y=y[ok]; days=day_index[r][ok]
+            if len(x):
+                up=x==1; dn=x==-1
+                nu=int(up.sum()); ndn=int(dn.sum())
+                mu=y[up].mean() if nu else np.nan
+                md=y[dn].mean() if ndn else np.nan
         for contrast in protocol.contrasts:
             row=dict(representation=r,candidate_id=c,future_window=h,contrast=contrast,status="NOT_TESTABLE",
                      reason="Unavailable forecast/target",observations=0,bullish_count=0,bearish_count=0,
                      bullish_mean_pct=np.nan,bearish_mean_pct=np.nan,effect_pct=np.nan,
                      statistic=np.nan,adjusted_p=np.nan,significant_positive=False)
             k=len(rows); rows.append(row)
-            if r not in panels or c not in panels[r] or h not in targets[r] or nd<2*protocol.block_days:
+            if not available:
                 if nd<2*protocol.block_days: row["reason"]="Insufficient block history"
                 continue
-            x=panels[r][c].to_numpy(float); y=targets[r][h].to_numpy(float)
-            ok=np.isfinite(x)&np.isfinite(y)
-            x=x[ok]; y=y[ok]
-            days=((panels[r].index[ok]-shift).normalize()-first).days.to_numpy(dtype=int)
             if not len(x): continue
-            up=x==1; dn=x==-1
-            nu=int(up.sum()); ndn=int(dn.sum())
             row.update(observations=len(x),bullish_count=nu,bearish_count=ndn,
-                       bullish_mean_pct=100*y[up].mean() if nu else np.nan,
-                       bearish_mean_pct=100*y[dn].mean() if ndn else np.nan)
+                       bullish_mean_pct=100*mu,bearish_mean_pct=100*md)
             if contrast!="directional":
                 if not np.isin(x,[-1,0,1]).all():
                     raise ValueError("Separate directional legs require discrete forecast states.")
@@ -52,7 +86,7 @@ def test_family(panels, targets, plan, protocol, *, sparse=False):
                 if sparse and not np.isin(x,[-1,0,1]).all(): raise ValueError("Sparse signals must be ternary.")
                 if min(nu,ndn)<(2 if sparse else 1):
                     row["reason"]="Too few directional observations"; continue
-                mu=y[up].mean(); md=y[dn].mean(); effect=mu-md
+                effect=mu-md
                 contrib=np.bincount(days[up],weights=(y[up]-mu)/nu,minlength=nd)-np.bincount(days[dn],weights=(y[dn]-md)/ndn,minlength=nd)
             else:
                 z=x-x.mean(); yy=y-y.mean(); v=np.mean(z*z)
@@ -65,20 +99,21 @@ def test_family(panels, targets, plan, protocol, *, sparse=False):
         return pd.DataFrame(columns=KEYS+["status","reason","effect_pct","adjusted_p","significant_positive"])
     result=pd.DataFrame(rows)
     maximum=np.full(protocol.n_boot,-np.inf)
-    for a in range(0,len(work),protocol.batch_size):
-        batch=work[a:a+protocol.batch_size]
-        daily=np.column_stack([z for _,z in batch])
-        daily-=daily.mean(axis=0)
-        prefix=np.vstack([np.zeros((1,len(batch))),np.cumsum(np.vstack([daily,daily]),axis=0)])
-        sizes=np.full(int(np.ceil(nd/protocol.block_days)),protocol.block_days,dtype=int)
-        sizes[-1]=nd-(len(sizes)-1)*protocol.block_days
-        rng=np.random.default_rng(protocol.seed)
-        boot=np.empty((protocol.n_boot,len(batch)))
-        for j in range(len(boot)):
-            loc=rng.integers(0,nd,len(sizes))
-            boot[j]=(prefix[loc+sizes]-prefix[loc]).sum(axis=0)
-        se=boot.std(axis=0,ddof=1); valid=np.isfinite(se)&(se>0)
-        ids=np.asarray([k for k,_ in batch])
+    from .runtime import ordered_map
+    sizes=np.full(int(np.ceil(nd/protocol.block_days)),protocol.block_days,dtype=int) if nd else np.empty(0,int)
+    if len(sizes): sizes[-1]=nd-(len(sizes)-1)*protocol.block_days
+    rng=np.random.default_rng(protocol.seed)
+    # Generate the identical original sequence once, then reuse it for ALL
+    # batches. No seed per worker and no separate multiple-testing families.
+    locations=None
+    if work:
+        locations=(np.array([rng.integers(0,nd,len(sizes)) for _ in range(protocol.n_boot)])
+            if protocol.n_boot*len(sizes)*8<=32*1024**2
+            else (protocol.n_boot,nd,protocol.seed))
+    jobs=((work[a:a+protocol.batch_size],sizes,locations)
+          for a in range(0,len(work),protocol.batch_size))
+    for ids,boot,se,valid in ordered_map(_bootstrap_batch,jobs,kind="thread",
+                                          parallel=len(work)>protocol.batch_size):
         result.loc[ids[~valid],"status"]="NOT_TESTABLE"
         result.loc[ids[~valid],"reason"]="Degenerate bootstrap variance"
         if valid.any():

@@ -63,7 +63,7 @@ class FuturesPortfolio:
 
     def bind(self,data,real,cutoff):
         # Only the existing same-symbol native ledger can provide actual fills.
-        raw=pd.read_parquet(self.ledger_path)
+        raw=pd.read_parquet(self.ledger_path,filters=[("timestamp","<",cutoff.to_pydatetime())])
         raw["timestamp"]=pd.to_datetime(raw.timestamp,utc=True)
         raw=raw.loc[raw.timestamp<cutoff].set_index("timestamp")
         raw.index=raw.index.as_unit("ns")
@@ -103,51 +103,26 @@ class FuturesPortfolio:
         if (self.raw.price<=0).any() or not np.isfinite(self.raw.price).all():
             raise ValueError("Invalid raw Last prices.")
 
-    def _simulate(self,real,target,force,liquidate_end):
-        s=self.settings; raw=self.raw.loc[real]
-        # Batch portfolios share native observations. No fractional contracts.
+    def _simulate(self,real,target,force,liquidate_end,ends=None,return_flags=False):
+        # Native model retains integer sizing, margin, roll and fee order.
         target=np.asarray(target,dtype=float)
         if target.ndim==1: target=target[:,None]
-        if len(target)!=len(real) or len(force)!=len(real) or not np.isfinite(target).all() or (np.abs(target)>1).any():
+        if target.ndim!=2 or len(target)!=len(real) or len(force)!=len(real) or not np.isfinite(target).all() or (np.abs(target)>1).any():
             raise ValueError("Invalid contract target array.")
-        price=raw.price.to_numpy(); cost=raw.cost.to_numpy(); roll=raw.roll.to_numpy()
-        new=raw.next_price.to_numpy(); new_cost=raw.next_cost.to_numpy()
-        equity=np.full(target.shape[1],s.capital_usd,dtype=float); pos=np.zeros(len(equity),dtype=int)
-        stopped=np.zeros(len(equity),bool); eq=np.empty(target.shape)
-        mark=price[0]
-        for j in range(len(real)):
-            equity+=pos*s.multiplier_usd*(price[j]-mark)
-            # Charge maintenance liquidation at observed close; negative balance remains ruin.
-            bad=(equity<=0)|((pos!=0)&(equity<s.maintenance_margin_usd*np.abs(pos)))
-            equity[bad]-=np.abs(pos[bad])*cost[j]; pos[bad]=0; stopped|=bad
-            desired=np.sign(target[j])*np.floor(np.abs(target[j])*s.max_contracts+.5)
-            if s.position=="long_cash": desired=np.maximum(desired,0)
-            desired=np.where(stopped|force[j]|(liquidate_end and j==len(real)-1),0,desired).astype(int)
-            # Require enough capital for declared initial margin and worst round of costs.
-            max_open=np.floor(np.maximum(equity-np.abs(pos)*cost[j],0.)/
-                              (s.initial_margin_usd+(new_cost[j] if roll[j] else cost[j]))).astype(int)
-            desired=np.clip(desired,-max_open,max_open)
-            if roll[j]:
-                equity-=np.abs(pos)*cost[j]+np.abs(desired)*new_cost[j]
-                mark=new[j]
-            else:
-                equity-=np.abs(desired-pos)*cost[j]
-                mark=price[j]
-            pos=desired
-            ruined=equity<=0
-            stopped|=ruined
-            pos[ruined]=0
-            equity[ruined]=0.
-            eq[j]=np.maximum(equity,0.)/s.capital_usd
-        return eq
+        from .futures_native import simulate_native
+        return simulate_native(self.raw.loc[real],target,force,
+            np.arange(len(real),dtype=np.int64) if ends is None else ends,self.settings,liquidate_end,return_flags)
 
     def replay(self,clock,real,data,targets,force,first,end,protocol,*,shadow,liquidate_end):
         # Benchmark same instrument, same declared size/margin/costs, not an adjusted-price proxy.
         target=np.column_stack([targets,np.ones(len(targets))])
         # Do not force the benchmark to cash merely because a strategy failed selection.
-        eq=self._simulate(real,targets,force,liquidate_end)[:,0]
-        bh=self._simulate(real,target[:,1],np.zeros(len(real),bool),liquidate_end)[:,0]
-        return _equity_frame(clock,real,eq,bh,first,end),{"model":"raw contract close proxy","capital_usd":self.settings.capital_usd}
+        eq,flags=self._simulate(real,targets,force,liquidate_end,return_flags=True)
+        bh,bflags=self._simulate(real,target[:,1],np.zeros(len(real),bool),liquidate_end,return_flags=True)
+        return _equity_frame(clock,real,eq[:,0],bh[:,0],first,end),dict(
+            model="raw contract close proxy",capital_usd=self.settings.capital_usd,
+            strategy_liquidated=bool(flags[0,0]),strategy_ruined=bool(flags[0,1]),
+            benchmark_liquidated=bool(bflags[0,0]),benchmark_ruined=bool(bflags[0,1]))
 
     def prepare_fold(self,adapter,fit,training,evaluation,real_history,protocol,out,exe):
         reps=fit.representatives; n=len(reps)
@@ -170,15 +145,18 @@ class FuturesPortfolio:
                     clock=training.index[mask]; rt=real_history[:len(training)][mask]
                     ids=(clock.asi8-start.value-1)//pd.Timedelta("1d").value
                     ends=np.r_[np.flatnonzero(np.diff(ids)),len(ids)-1]
-                    ret=np.zeros((nd,len(grid)))
+                    ret=np.zeros((nd,len(grid))); flags=np.zeros((len(grid),2),dtype=np.uint8)
                     x=scores[mask].copy()
                     if self.settings.position=="long_cash": x=np.maximum(x,0.)
+                    print(f"    Futures weight fit: {len(grid):,} portfolios across {nd-WINDOW_DAYS+1:,} windows",flush=True)
                     for a in range(0,len(grid),16):
-                        z=x@grid[a:a+16].T
-                        eq=self._simulate(rt,z,np.zeros(len(rt),bool),True)
-                        daily=pd.DataFrame(eq[ends],index=ids[ends]).reindex(range(nd)).ffill().fillna(1.).to_numpy()
+                        if a%256==0: print(f"      {a:,}/{len(grid):,} portfolios",flush=True)
+                        z=np.clip(x@grid[a:a+16].T,-1.,1.)
+                        eq,flags[a:a+16]=self._simulate(rt,z,np.zeros(len(rt),bool),True,ends=ends,return_flags=True)
+                        daily=pd.DataFrame(eq,index=ids[ends]).reindex(range(nd)).ffill().fillna(1.).to_numpy()
                         prev=np.vstack([np.ones((1,daily.shape[1])),daily[:-1]])
                         ret[:,a:a+16]=np.divide(daily,prev,out=np.ones_like(daily),where=prev>0)-1
+                    print(f"      {len(grid):,}/{len(grid):,} portfolios",flush=True)
                     dest=out/"weight_fit"; dest.mkdir(exist_ok=True)
                     ps=np.vstack([np.zeros(len(grid)),ret.cumsum(axis=0)])
                     sq=np.vstack([np.zeros(len(grid)),np.square(ret).cumsum(axis=0)])
@@ -187,7 +165,7 @@ class FuturesPortfolio:
                     for j in range(PBO_BLOCKS):
                         a=skip+j*length;b=a+length
                         stats[:,2*j]=ps[b]-ps[a];stats[:,2*j+1]=sq[b]-sq[a]
-                    stats[:,-1]=(ret<=-1).any(axis=0)
+                    stats[:,-2:]=flags
                     pbo=pbo_from_stats(stats,nd,dest,annualization=protocol.clock.days_per_year)
                     winners=[]; rows=[]
                     for a in range(nd-WINDOW_DAYS+1):

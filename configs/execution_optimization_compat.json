@@ -1,0 +1,37 @@
+{
+  "revision": "native_perpetual_replay_v1",
+  "changed": {
+    "research/general/_perpetual_replay.cpp": {
+      "old": null,
+      "new": "75f791737a7b8d3f7622ce87c47c6b9df2b7d24ff935031c34af73fbb7457fbc"
+    },
+    "research/general/pipeline.py": {
+      "old": "3c1e88e116c2acb8a44ae1f995021ff35041e94270946e5ce14e4b4d08f7630e",
+      "new": "c254dafd48f1910bb45af95356473e212189f047052206577dda214bbb48f24c"
+    },
+    "research/general/fold_resume.py": {
+      "old": null,
+      "new": "c94b28cd872b8066b45114f509cf59cb54637ca8cbc642fb0c74eff739eb46c9"
+    },
+    "research/general/ledger_checkpoints.py": {
+      "old": null,
+      "new": "df12f4b6bf5e85de9e0f9add2b5e46b983b28f46895290c8a1e22a7aedd622b9"
+    },
+    "research/general/perpetual_sleeves.py": {
+      "old": "e829f395196f3a53d5759d2b8ad7b1186fca239fbc4f87a60f3eb02f6c157787",
+      "new": "a8c02366c1b915500cc44bcbd6e1d898613d9499b4b9f360ddedbadcfc5de3c5"
+    },
+    "research/general/perpetual_native.py": {
+      "old": null,
+      "new": "c97e419ff10b614a642a7fe0ba13e5acb9ab3acecac29f33c131c30c7717456b"
+    },
+    "research/general/resource_arrays.py": {
+      "old": "7afb3287b0bef956d29bcd815078ec5cd0656044f535852e4078fea2756dff9c",
+      "new": "1cc47ca0f5eb47557c702fc8903f2941c0b04aa9b6b781558f56727e4f5796c9"
+    },
+    "strategies/btc_residual.py": {
+      "old": "43606b8e5b75d430c96b170ec3c83a8cfd196233240b85ef85ad0eec93faf9a0",
+      "new": "a8f57ec68a6e4c03fc47d51ad1d2f5786f71ad6cdffb387b7f86a513bd7e754e"
+    }
+  }
+}

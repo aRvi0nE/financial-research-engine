@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import numpy as np
 import pandas as pd
-from .forecast_validation import correlation_filter
+from .forecast_validation import correlation_filter,group_correlation
 
 @dataclass(frozen=True)
 class StudySpec:
@@ -119,9 +119,14 @@ def redundancy_filter(plateaus,panels,threshold):
     else:
         members=pd.DataFrame(columns=["indicator","group","representative","correlation_status"])
         corr=pd.DataFrame()
+    return _complete_groups(plateaus,members,variable,metadata),corr
+
+def _complete_groups(plateaus,members,variable,metadata):
+    columns=["representation","candidate_id","indicator","group","representative",
+             "correlation_status","supported_windows"]
     group=int(members.group.max()) if len(members) else 0
     extra=[]
-    for c in X:
+    for c in metadata:
         if c not in variable:
             group+=1
             extra.append(dict(indicator=c,group=group,representative=True,
@@ -134,4 +139,19 @@ def redundancy_filter(plateaus,panels,threshold):
         members["supported_windows"]=[";".join(dict.fromkeys(
             plateaus.loc[(plateaus.representation==r)&(plateaus.candidate_id==c),"future_window"]))
             for r,c in zip(members.representation,members.candidate_id)]
-    return members.reindex(columns=columns),corr
+    return members.reindex(columns=columns)
+
+def groups_from_saved_correlations(plateaus,corr,threshold):
+    """Reapply exactly the grouping rule to a trusted matching correlation matrix."""
+    metadata={f"{r}|{cid}":(r,cid) for r,cid in sorted(set(zip(plateaus.representation,plateaus.candidate_id)))}
+    variable=list(corr.columns)
+    if variable != [k for k in metadata if k in variable]:
+        raise ValueError("Invalid saved correlation candidate order.")
+    a=corr.to_numpy(float)
+    if len(variable) and (not np.isfinite(a).all() or not np.allclose(a,a.T,rtol=0,atol=1e-12)
+                           or not np.allclose(np.diag(a),1.,rtol=0,atol=1e-12)
+                           or (np.abs(a)>1+1e-12).any()):
+        raise ValueError("Invalid saved correlations.")
+    _,members,_=group_correlation(corr,threshold)
+    members["correlation_status"]="TESTED"
+    return _complete_groups(plateaus,members,variable,metadata)
